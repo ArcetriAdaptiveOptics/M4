@@ -565,7 +565,7 @@ class M4Hexapode(_KsDeviceMixin):
     """OTT-facing adapter for the EELT M4 hexapod."""
 
     _device_name = "M4 hexapode"
-    _default_motion_timeout = 120.0
+    _default_motion_timeout = 12.0
 
     def __init__(
         self,
