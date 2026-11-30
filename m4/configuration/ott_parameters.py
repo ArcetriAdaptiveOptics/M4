@@ -220,7 +220,7 @@ class EeltExapodeParameters:
     #: Local TCP port on which M4 publishes commands for the KS.
     pub_port: int = 57000
     #: Filter version used by the KS multipart frames.
-    filter_version: int = 0 # 17
+    filter_version: int = 17
 
 
 class OtherParameters:

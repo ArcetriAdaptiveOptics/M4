@@ -27,6 +27,7 @@ import struct as _struct
 import time as _time
 from contextlib import contextmanager as _ctm
 from enum import IntEnum as _IntEnum
+from enum import IntFlag as _IntFlag
 
 import numpy as _np
 import zmq as _zmq
@@ -38,7 +39,7 @@ _WIRE_64BIT = 1
 _WIRE_LENGTH_DELIMITED = 2
 _WIRE_32BIT = 5
 
-_DEFAULT_FILTER_VERSION = 0 # 17
+_DEFAULT_FILTER_VERSION = 17
 
 _TOPIC_HASHES = {
     "ks:hp:mirror_pos": 1904128233,
@@ -50,6 +51,8 @@ _TOPIC_HASHES = {
     "ks:sm:setpoint_dof": 1195989849,
     "ks:sm:loop": 783282669,
     "ks:sm:stop_motion": 687566349,
+    "ks:hp:global_health": 1701507525,
+    "ks:sm:global_health": 2085853321,
 }
 
 _TYPE_HASHES = {
@@ -62,6 +65,8 @@ _TYPE_HASHES = {
     "ks:sm:setpoint_dof": 1527609140,
     "ks:sm:loop": 1462853566,
     "ks:sm:stop_motion": 1758558376,
+    "ks:hp:global_health": 378666763,
+    "ks:sm:global_health": 152551647,
 }
 
 _HP_COMMAND_TOPICS = (
@@ -86,6 +91,78 @@ class NasmythPosition(_IntEnum):
     NAS_A = 1
     NAS_B = 2
     PARK = 3
+
+
+class GroupStatus(_IntFlag):
+    """
+    Group status bitfield (``hp_health`` / ``sm_health`` in ``global_health``).
+
+    Bit order matches the "group status" list of the EELT console
+    (``CreateHpStatus`` / ``CreateSmStatus`` in ``frmMain.cs``).
+    """
+
+    STOPPING = 1 << 0
+    MOVING = 1 << 1
+    ERROR_STOP = 1 << 2
+    HOMING = 1 << 3
+    DISABLED = 1 << 4
+    STANDBY = 1 << 5
+    TEST_MOVE = 1 << 6
+    SIMULATION = 1 << 7
+    ERROR = 1 << 8
+
+
+class AxisStatus(_IntFlag):
+    """
+    Per-axis drive status bitfield (``hp_act_status`` / ``sm_status``).
+
+    Bit order matches the axis status lists of the EELT console
+    (``CreateHpLegStatus`` / ``CreateSmAxisStatus`` in ``frmMain.cs``).
+    """
+
+    READY_TO_SWITCH_ON = 1 << 0
+    SWITCHED_ON = 1 << 1
+    OPERATION_ENABLE = 1 << 2
+    FAULT = 1 << 3
+    VOLTAGE_ENABLE = 1 << 4
+    QUICK_STOP = 1 << 5
+    SWITCH_ON_DISABLED = 1 << 6
+    WARNING = 1 << 7
+    MANUFACTURER = 1 << 8
+    REMOTE = 1 << 9
+    TARGET_REACHED = 1 << 10
+    INTERNAL_LIMIT_ACTIVE = 1 << 11
+    DRIVE_FOLLOWS_CMD = 1 << 12
+    FOLLOWING_ERROR = 1 << 13
+    DECELERATING = 1 << 14
+    ACCELERATING = 1 << 15
+    CONSTANT_VELOCITY = 1 << 16
+    HOMING = 1 << 17
+    SYNCHRONIZED_MOTION = 1 << 18
+    CONTINUOUS_MOTION = 1 << 19
+    DISCRETE_MOTION = 1 << 20
+    STAND_STILL = 1 << 21
+    STOPPING = 1 << 22
+    DISABLED = 1 << 23
+    ERROR_STOP = 1 << 24
+    BUSY = 1 << 25
+    NEG_LIMIT_SWITCH = 1 << 26
+    POS_LIMIT_SWITCH = 1 << 27
+    HOME_SWITCH = 1 << 28
+    INTERLOCK = 1 << 29
+
+
+#: Group flags meaning that a motion is still in progress.
+_GROUP_BUSY_FLAGS = (
+    GroupStatus.MOVING
+    | GroupStatus.STOPPING
+    | GroupStatus.HOMING
+    | GroupStatus.TEST_MOVE
+)
+#: Group flags meaning that the device is in error.
+_GROUP_ERROR_FLAGS = GroupStatus.ERROR_STOP | GroupStatus.ERROR
+#: Age [s] after which a cached telemetry sample is reported as stale.
+_STALE_AFTER = 1.0
 
 
 def _encode_varint(value: int) -> bytes:
@@ -249,6 +326,47 @@ def _extract_scalar_fields(payload: bytes) -> dict[int, int | float | bytes]:
     return fields
 
 
+def _extract_fixed32_fields(payload: bytes) -> dict[int, list[int]]:
+    """
+    Collect every unsigned fixed32 value of a protobuf payload, by field number.
+
+    Both packed (length-delimited) and unpacked (32-bit wire type) encodings are
+    accepted, so ``repeated fixed32`` and ``required fixed32`` fields are handled
+    alike. Other wire types are skipped.
+    """
+    fields: dict[int, list[int]] = {}
+    offset = 0
+    while offset < len(payload):
+        key, offset = _decode_varint(payload, offset)
+        field_number = key >> 3
+        wire_type = key & 0x07
+
+        if wire_type == _WIRE_VARINT:
+            _, offset = _decode_varint(payload, offset)
+        elif wire_type == _WIRE_64BIT:
+            if offset + 8 > len(payload):
+                raise ValueError("Unexpected end of protobuf buffer")
+            offset += 8
+        elif wire_type == _WIRE_32BIT:
+            if offset + 4 > len(payload):
+                raise ValueError("Unexpected end of protobuf buffer")
+            (value,) = _struct.unpack_from("<I", payload, offset)
+            fields.setdefault(field_number, []).append(value)
+            offset += 4
+        elif wire_type == _WIRE_LENGTH_DELIMITED:
+            size, offset = _decode_varint(payload, offset)
+            if offset + size > len(payload):
+                raise ValueError("Unexpected end of protobuf buffer")
+            if size % 4:
+                raise ValueError(f"Field {field_number} is not packed fixed32")
+            values = _struct.unpack_from(f"<{size // 4}I", payload, offset)
+            fields.setdefault(field_number, []).extend(values)
+            offset += size
+        else:
+            raise ValueError(f"Unsupported protobuf wire type {wire_type}")
+    return fields
+
+
 def _as_nasmyth_position(position) -> NasmythPosition:
     if isinstance(position, str):
         try:
@@ -268,8 +386,186 @@ def _as_position(values, *, name: str) -> _np.ndarray:
     return position
 
 
-class M4Hexapode:
+class _KsDeviceMixin:
+    """
+    Shared KS plumbing: command publishing, telemetry polling and group status.
+
+    Subclasses must create ``self._sub`` / ``self._pub``, call
+    :meth:`_init_ks_state`, subscribe to ``self._health_filter`` and implement
+    :meth:`_decode_telemetry`.
+    """
+
+    _device_name = "KS device"
+    _default_motion_timeout = 120.0
+
+    def _init_ks_state(self, health_topic: str, command_topics) -> None:
+        self._topic_sample_seq: dict[str, int] = {
+            topic: 0 for topic in command_topics
+        }
+        self._health_filter = _build_filter_frame(
+            _TOPIC_HASHES[health_topic], self.filter_version
+        )
+        self._group_status = GroupStatus(0)
+        self._last_rx: dict[bytes, float] = {}
+
+    # ---------------------------------------------------------------- status
+
+    def getGroupStatus(self) -> GroupStatus:
+        """
+        Gets the group status flags published in ``global_health``.
+
+        Returns
+        -------
+        status: GroupStatus
+            Bitfield of :class:`GroupStatus` flags, e.g.
+            ``GroupStatus.MOVING`` or ``GroupStatus.STANDBY``. Check a flag
+            with ``GroupStatus.MOVING in status``. ``GroupStatus(0)`` is
+            returned if no ``global_health`` sample was received yet.
+        """
+        self._refresh(self._health_filter, "global_health")
+        return self._group_status
+
+    def isMoving(self) -> bool:
+        """
+        Whether a motion is in progress, i.e. any of ``MOVING``, ``STOPPING``,
+        ``HOMING`` or ``TEST_MOVE`` is set in the group status.
+        """
+        return bool(self.getGroupStatus() & _GROUP_BUSY_FLAGS)
+
+    def waitForMotionEnd(
+        self,
+        timeout: float | None = None,
+        *,
+        start_timeout: float = 2.0,
+        poll_interval: float = 0.1,
+    ) -> GroupStatus:
+        """
+        Blocks until the commanded motion is over.
+
+        Since the KS may not have processed the command yet when this is
+        called, the motion is considered over only once a fresh
+        ``global_health`` sample shows no busy flag *after* a busy flag was seen,
+        or after ``start_timeout`` seconds without any motion being detected
+        (e.g. the target equals the current position).
+
+        Parameters
+        ----------
+        timeout: float, optional
+            Maximum waiting time [s]. Defaults to the device-specific
+            ``_default_motion_timeout``.
+        start_timeout: float, optional
+            Time [s] allowed for the motion to start before assuming no motion
+            is needed.
+        poll_interval: float, optional
+            Telemetry polling period [s].
+
+        Returns
+        -------
+        status: GroupStatus
+            The group status at the end of the motion (typically
+            ``GroupStatus.STANDBY``).
+
+        Raises
+        ------
+        RuntimeError
+            If ``ERROR`` or ``ERROR_STOP`` is set in the group status.
+        TimeoutError
+            If the motion does not end within ``timeout``.
+        """
+        timeout = self._default_motion_timeout if timeout is None else float(timeout)
+        t0 = _time.monotonic()
+        seen_busy = False
+        while True:
+            self._poll_telemetry()
+            now = _time.monotonic()
+            received = self._last_rx.get(self._health_filter)
+            if received is not None and received >= t0:
+                status = self._group_status
+                if status & _GROUP_ERROR_FLAGS:
+                    raise RuntimeError(
+                        f"{self._device_name} in error: {status!r}"
+                    )
+                if status & _GROUP_BUSY_FLAGS:
+                    seen_busy = True
+                elif seen_busy or now - t0 >= start_timeout:
+                    if not seen_busy:
+                        _logger.warning(
+                            "%s: no motion detected within %.1f s",
+                            self._device_name,
+                            start_timeout,
+                        )
+                    return status
+            if now - t0 >= timeout:
+                if received is None or received < t0:
+                    detail = "no global_health telemetry received"
+                else:
+                    detail = f"last status {self._group_status!r}"
+                raise TimeoutError(
+                    f"{self._device_name}: motion not completed within "
+                    f"{timeout:.1f} s ({detail})"
+                )
+            _time.sleep(poll_interval)
+
+    # -------------------------------------------------------------- internals
+
+    def _poll_telemetry(self) -> set[bytes]:
+        """Drain the subscriber, decode the latest sample of each topic."""
+        latest: dict[bytes, list[bytes]] = {}
+        while True:
+            try:
+                frames = self._sub.recv_multipart(flags=_zmq.NOBLOCK)
+            except _zmq.Again:
+                break
+            latest[frames[0] if frames else b""] = frames
+
+        updated: set[bytes] = set()
+        for topic_filter, frames in latest.items():
+            try:
+                self._decode_telemetry(frames)
+            except ValueError as exc:
+                _logger.warning("Invalid KS telemetry sample: %s", exc)
+                continue
+            self._last_rx[topic_filter] = _time.monotonic()
+            updated.add(topic_filter)
+        return updated
+
+    def _refresh(self, topic_filter: bytes, label: str) -> None:
+        self._poll_telemetry()
+        received = self._last_rx.get(topic_filter)
+        if received is None or _time.monotonic() - received > _STALE_AFTER:
+            _logger.warning(
+                "No recent %s sample received. Reading last stored value.", label
+            )
+
+    def _decode_telemetry(self, frames: list[bytes]) -> None:
+        raise NotImplementedError
+
+    def _send_command(self, topic: str, payload: bytes) -> None:
+        topic_hash = _TOPIC_HASHES[topic]
+        type_hash = _TYPE_HASHES[topic]
+        sample_seq = self._next_sample_seq(topic)
+        frames = [
+            _build_filter_frame(topic_hash, self.filter_version),
+            _build_header_frame(
+                topic_hash=topic_hash,
+                type_hash=type_hash,
+                sample_seq=sample_seq,
+            ),
+            payload,
+        ]
+        self._pub.send_multipart(frames)
+
+    def _next_sample_seq(self, topic: str) -> int:
+        sample_seq = self._topic_sample_seq[topic] + 1
+        self._topic_sample_seq[topic] = sample_seq
+        return sample_seq
+
+
+class M4Hexapode(_KsDeviceMixin):
     """OTT-facing adapter for the EELT M4 hexapod."""
+
+    _device_name = "M4 hexapode"
+    _default_motion_timeout = 120.0
 
     def __init__(
         self,
@@ -285,9 +581,8 @@ class M4Hexapode:
         self.filter_version = int(filter_version)
 
         self._position = _np.zeros(6)
-        self._topic_sample_seq: dict[str, int] = {
-            topic: 0 for topic in _HP_COMMAND_TOPICS
-        }
+        self._axis_status = tuple(AxisStatus(0) for _ in range(6))
+        self._init_ks_state("ks:hp:global_health", _HP_COMMAND_TOPICS)
 
         self._mirror_pos_filter = _build_filter_frame(
             _TOPIC_HASHES["ks:hp:mirror_pos"], self.filter_version
@@ -299,6 +594,7 @@ class M4Hexapode:
 
         self._sub.connect(f"tcp://{self.sub_ip}:{self.sub_port}")
         self._sub.setsockopt(_zmq.SUBSCRIBE, self._mirror_pos_filter)
+        self._sub.setsockopt(_zmq.SUBSCRIBE, self._health_filter)
 
         self._pub.bind(f"tcp://*:{self.pub_port}")
 
@@ -323,25 +619,28 @@ class M4Hexapode:
             The current position of the hexapod actuators after sending the 
             command.
         """
-        latest = None
-        while True:
-            try:
-                latest = self._sub.recv_multipart(flags=_zmq.NOBLOCK)
-            except _zmq.Again:
-                break
-
-        if latest is None:
-            _logger.warning("No mirror_pos sample received. Reading last stored value.")
-            return self._position.copy()
-
-        try:
-            self._position = self._decode_mirror_pos(latest)
-        except ValueError as exc:
-            _logger.warning("Invalid mirror_pos sample: %s", exc)
-
+        self._refresh(self._mirror_pos_filter, "mirror_pos")
         return self._position.copy()
 
-    def setPosition(self, absolute_position: _np.ndarray) -> _np.ndarray:
+    def getAxisStatus(self) -> tuple[AxisStatus, ...]:
+        """
+        Gets the drive status of the six hexapod legs (``hp_act_status``).
+
+        Returns
+        -------
+        status: tuple[AxisStatus, ...]
+            One :class:`AxisStatus` bitfield per leg.
+        """
+        self._refresh(self._health_filter, "global_health")
+        return self._axis_status
+
+    def setPosition(
+        self,
+        absolute_position: _np.ndarray,
+        *,
+        wait: bool = True,
+        timeout: float | None = None,
+    ) -> _np.ndarray:
         """
         Set the hexapod absolute actuators position. The command is composed as:
 
@@ -359,6 +658,11 @@ class M4Hexapode:
             or array of six values corresponding to (tx, ty, tz, rx, ry, rz). 
             Translation values should be in millimeters and rotation values in 
             arcseconds.
+        wait: bool, optional
+            If True, block until the motion is over (see
+            :meth:`waitForMotionEnd`). Default False.
+        timeout: float, optional
+            Maximum waiting time [s] when ``wait`` is True.
 
         Returns
         -------
@@ -371,6 +675,11 @@ class M4Hexapode:
         )
         payload = _encode_packed_doubles(1, position_mm * 1e-3)
         self._send_command("ks:hp:setpoint_dof", payload)
+        if wait:
+            self.waitForMotionEnd(timeout)
+        if self.getGroupStatus() in (GroupStatus.ERROR, GroupStatus.UNKNOWN):
+            self.acknowledgeError()
+            print("Hexapod encountered an error: acknowledged.")
         return self.getPosition()
 
     # def getPositionInM(self) -> _np.ndarray:
@@ -423,38 +732,29 @@ class M4Hexapode:
         self._pub.close(linger=0)
         self._context.term()
 
-    def _send_command(self, topic: str, payload: bytes) -> None:
-        topic_hash = _TOPIC_HASHES[topic]
-        type_hash = _TYPE_HASHES[topic]
-        sample_seq = self._next_sample_seq(topic)
-        frames = [
-            _build_filter_frame(topic_hash, self.filter_version),
-            _build_header_frame(
-                topic_hash=topic_hash,
-                type_hash=type_hash,
-                sample_seq=sample_seq,
-            ),
-            payload,
-        ]
-        self._pub.send_multipart(frames)
-
-    def _next_sample_seq(self, topic: str) -> int:
-        sample_seq = self._topic_sample_seq[topic] + 1
-        self._topic_sample_seq[topic] = sample_seq
-        return sample_seq
-
-    def _decode_mirror_pos(self, frames: list[bytes]) -> _np.ndarray:
+    def _decode_telemetry(self, frames: list[bytes]) -> None:
         if len(frames) != 3:
             raise ValueError(f"Expected 3 frames, got {len(frames)}")
 
-        if frames[0] != self._mirror_pos_filter:
+        if frames[0] == self._mirror_pos_filter:
+            self._position = _extract_packed_doubles(frames[2], 1) * 1e3
+        elif frames[0] == self._health_filter:
+            fields = _extract_fixed32_fields(frames[2])
+            act_status = fields.get(1, [])
+            health = fields.get(2, [])
+            if len(act_status) != 6:
+                raise ValueError(
+                    f"Expected 6 hp_act_status values, got {len(act_status)}"
+                )
+            if len(health) != 1:
+                raise ValueError("Missing hp_health field")
+            self._axis_status = tuple(AxisStatus(v) for v in act_status)
+            self._group_status = GroupStatus(health[0])
+        else:
             raise ValueError("Unexpected telemetry topic")
 
-        position_m = _extract_packed_doubles(frames[2], 1)
-        return position_m * 1e3
 
-
-class NyasmithSwitcher:
+class NyasmithSwitcher(_KsDeviceMixin):
     """
     OTT-facing adapter for the EELT M4 Nasmyth switching mechanism (``ks:sm``).
 
@@ -470,6 +770,9 @@ class NyasmithSwitcher:
     both bind ``pub_port``. In that case build the switcher with
     :meth:`fromHexapode`, which reuses the hexapod publisher.
     """
+
+    _device_name = "Nasmyth switcher"
+    _default_motion_timeout = 600.0
 
     def __init__(
         self,
@@ -491,9 +794,8 @@ class NyasmithSwitcher:
         self._position_deg = _np.nan
         self._setpoint_deg = _np.nan
         self._commanded_deg = _np.nan
-        self._topic_sample_seq: dict[str, int] = {
-            topic: 0 for topic in _SM_COMMAND_TOPICS
-        }
+        self._axis_status = AxisStatus(0)
+        self._init_ks_state("ks:sm:global_health", _SM_COMMAND_TOPICS)
 
         self._sm_pos_filter = _build_filter_frame(
             _TOPIC_HASHES["ks:sm:pos"], self.filter_version
@@ -505,6 +807,7 @@ class NyasmithSwitcher:
         self._sub = self._context.socket(_zmq.SUB)
         self._sub.connect(f"tcp://{self.sub_ip}:{self.sub_port}")
         self._sub.setsockopt(_zmq.SUBSCRIBE, self._sm_pos_filter)
+        self._sub.setsockopt(_zmq.SUBSCRIBE, self._health_filter)
 
         if _pub is None:
             self._pub = self._context.socket(_zmq.PUB)
@@ -557,6 +860,18 @@ class NyasmithSwitcher:
         self._update()
         return self._position_deg
 
+    def getAxisStatus(self) -> AxisStatus:
+        """
+        Gets the drive status of the switching mechanism axis (``sm_status``).
+
+        Returns
+        -------
+        status: AxisStatus
+            Drive status bitfield.
+        """
+        self._refresh(self._health_filter, "global_health")
+        return self._axis_status
+
     def getStatus(self) -> dict:
         """
         Gets the full ``ks:sm:pos`` sample.
@@ -576,18 +891,31 @@ class NyasmithSwitcher:
             "commanded_deg": self._commanded_deg,
         }
 
-    def setPosition(self, position: NasmythPosition | int | str) -> NasmythPosition:
+    def setPosition(
+        self,
+        position: NasmythPosition | int | str,
+        *,
+        wait: bool = True,
+        timeout: float | None = None,
+    ) -> NasmythPosition:
         """
         Commands the switching mechanism to one of the pre-set positions.
 
-        The command is non-blocking: the movement takes time, so the returned
-        value is the last position reported by the KS, not the target.
+        By default the command is non-blocking: the movement takes time, so the
+        returned value is the last position reported by the KS, not the target.
+        With ``wait=True`` the call blocks until the motion is over (see
+        :meth:`waitForMotionEnd`) and a warning is logged if the reported
+        position differs from the target.
 
         Parameters
         ----------
         position: NasmythPosition | int | str
             Target station: ``NAS_A`` (1), ``NAS_B`` (2) or ``PARK`` (3).
             Strings are matched case-insensitively against the enum names.
+        wait: bool, optional
+            If True, block until the motion is over. Default False.
+        timeout: float, optional
+            Maximum waiting time [s] when ``wait`` is True.
 
         Returns
         -------
@@ -602,7 +930,21 @@ class NyasmithSwitcher:
             "ks:sm:setpoint_dof",
             _encode_key(1, _WIRE_VARINT) + _encode_varint(int(target)),
         )
-        return self.getPosition()
+        if not wait:
+            return self.getPosition()
+
+        self.waitForMotionEnd(timeout)
+        if self.getGroupStatus() in (GroupStatus.ERROR, GroupStatus.UNKNOWN):
+            self.acknowledgeError()
+            print("Nyasmith Switcher encountered an error: acknowledged.")
+        reached = self.getPosition()
+        if reached is not target:
+            _logger.warning(
+                "Nasmyth switcher motion ended at %s instead of %s",
+                reached.name,
+                target.name,
+            )
+        return reached
 
     @_ctm
     def loopEnabled(self):
@@ -653,50 +995,27 @@ class NyasmithSwitcher:
             self._context.term()
 
     def _update(self) -> None:
-        latest = None
-        while True:
-            try:
-                latest = self._sub.recv_multipart(flags=_zmq.NOBLOCK)
-            except _zmq.Again:
-                break
+        self._refresh(self._sm_pos_filter, "sm_pos")
 
-        if latest is None:
-            _logger.warning("No sm_pos sample received. Reading last stored value.")
-            return
-
-        try:
-            self._decode_sm_pos(latest)
-        except ValueError as exc:
-            _logger.warning("Invalid sm_pos sample: %s", exc)
-
-    def _send_command(self, topic: str, payload: bytes) -> None:
-        topic_hash = _TOPIC_HASHES[topic]
-        type_hash = _TYPE_HASHES[topic]
-        sample_seq = self._next_sample_seq(topic)
-        frames = [
-            _build_filter_frame(topic_hash, self.filter_version),
-            _build_header_frame(
-                topic_hash=topic_hash,
-                type_hash=type_hash,
-                sample_seq=sample_seq,
-            ),
-            payload,
-        ]
-        self._pub.send_multipart(frames)
-
-    def _next_sample_seq(self, topic: str) -> int:
-        sample_seq = self._topic_sample_seq[topic] + 1
-        self._topic_sample_seq[topic] = sample_seq
-        return sample_seq
-
-    def _decode_sm_pos(self, frames: list[bytes]) -> None:
+    def _decode_telemetry(self, frames: list[bytes]) -> None:
         if len(frames) != 3:
             raise ValueError(f"Expected 3 frames, got {len(frames)}")
 
-        if frames[0] != self._sm_pos_filter:
+        if frames[0] == self._sm_pos_filter:
+            self._decode_sm_pos(frames[2])
+        elif frames[0] == self._health_filter:
+            fields = _extract_fixed32_fields(frames[2])
+            sm_status = fields.get(1, [])
+            sm_health = fields.get(2, [])
+            if len(sm_status) != 1 or len(sm_health) != 1:
+                raise ValueError("Malformed sm_global_health sample")
+            self._axis_status = AxisStatus(sm_status[0])
+            self._group_status = GroupStatus(sm_health[0])
+        else:
             raise ValueError("Unexpected telemetry topic")
 
-        fields = _extract_scalar_fields(frames[2])
+    def _decode_sm_pos(self, payload: bytes) -> None:
+        fields = _extract_scalar_fields(payload)
         try:
             actual = NasmythPosition(fields.get(1, 0))
             setpoint = NasmythPosition(fields.get(2, 0))

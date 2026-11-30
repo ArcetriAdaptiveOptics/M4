@@ -50,7 +50,7 @@ _OPCUA_DEVICES = ("parSlider", "rmSlider", "angleRotator", "par", "rm", "tempSen
 # ------------------------------------------------ #
 import os
 _wsname = os.getlogin()
-if _wsname == 'optdev': #TODO: right now the MICWS is `fedora` - need a custom name
+if _wsname == 'optdev':
     import Microgate.utils.setupLog as setupLog # type: ignore
     setupLog.consoleProfile()
 
