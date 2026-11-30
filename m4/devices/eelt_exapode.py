@@ -680,6 +680,7 @@ class M4Hexapode(_KsDeviceMixin):
         if self.getGroupStatus() in (GroupStatus.ERROR, GroupStatus.UNKNOWN):
             self.acknowledgeError()
             print("Hexapod encountered an error: acknowledged.")
+            self._logger.error("Hexapod encountered an error and was acknowledged.")
         return self.getPosition()
 
     # def getPositionInM(self) -> _np.ndarray:
