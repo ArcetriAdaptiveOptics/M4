@@ -56,7 +56,7 @@ _TOPIC_HASHES = {
 }
 
 _TYPE_HASHES = {
-    "ks:hp:mirror_pos": 849988993,
+    "ks:hp:mirror_pos": 1262788061, # 849988993,
     "ks:hp:setpoint_dof": 1485496452,
     "ks:hp:loop": 1816247398,
     "ks:hp:stop_motion": 2092280555,
@@ -65,7 +65,7 @@ _TYPE_HASHES = {
     "ks:sm:setpoint_dof": 1527609140,
     "ks:sm:loop": 1462853566,
     "ks:sm:stop_motion": 1758558376,
-    "ks:hp:global_health": 378666763,
+    "ks:hp:global_health": 378662826, # 378666763,
     "ks:sm:global_health": 152551647,
 }
 
@@ -565,7 +565,7 @@ class M4Hexapode(_KsDeviceMixin):
     """OTT-facing adapter for the EELT M4 hexapod."""
 
     _device_name = "M4 hexapode"
-    _default_motion_timeout = 12.0
+    _default_motion_timeout = 120.0
 
     def __init__(
         self,
@@ -673,11 +673,13 @@ class M4Hexapode(_KsDeviceMixin):
         position_mm = _as_position(
             absolute_position, name="absolute_position"
         )
-        payload = _encode_packed_doubles(1, position_mm * 1e-3)
+        position_mm[:3] *= 1e-3 # Conversion from millimeters to meters
+        position_mm[3:] = _np.deg2rad(position_mm[3:]/3600) # Conversion from arcseconds to radians
+        payload = _encode_packed_doubles(1, position_mm)
         self._send_command("ks:hp:setpoint_dof", payload)
         if wait:
             self.waitForMotionEnd(timeout)
-        if self.getGroupStatus() in (GroupStatus.ERROR, GroupStatus.UNKNOWN):
+        if self.getGroupStatus() in (GroupStatus.ERROR, GroupStatus.ERROR_STOP):
             self.acknowledgeError()
             print("Hexapod encountered an error: acknowledged.")
             self._logger.error("Hexapod encountered an error and was acknowledged.")
@@ -738,7 +740,10 @@ class M4Hexapode(_KsDeviceMixin):
             raise ValueError(f"Expected 3 frames, got {len(frames)}")
 
         if frames[0] == self._mirror_pos_filter:
-            self._position = _extract_packed_doubles(frames[2], 1) * 1e3
+            position = _extract_packed_doubles(frames[2], 1)
+            position[:3] *= 1e3
+            position[3:] = _np.rad2deg(position[3:]) * 3600
+            self._position = position.copy()
         elif frames[0] == self._health_filter:
             fields = _extract_fixed32_fields(frames[2])
             act_status = fields.get(1, [])
