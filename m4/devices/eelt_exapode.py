@@ -670,8 +670,9 @@ class M4Hexapode(_KsDeviceMixin):
             The current position of the hexapod actuators after sending the 
             command.
         """
+        cmd = absolute_position.copy()
         position_mm = _as_position(
-            absolute_position, name="absolute_position"
+            cmd, name="absolute_position"
         )
         position_mm[:3] *= 1e-3 # Conversion from millimeters to meters
         position_mm[3:] = _np.deg2rad(position_mm[3:]/3600) # Conversion from arcseconds to radians
