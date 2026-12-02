@@ -941,7 +941,7 @@ class NyasmithSwitcher(_KsDeviceMixin):
             return self.getPosition()
 
         self.waitForMotionEnd(timeout)
-        if self.getGroupStatus() in (GroupStatus.ERROR, GroupStatus.UNKNOWN):
+        if self.getGroupStatus() in (GroupStatus.ERROR, GroupStatus.ERROR_STOP):
             self.acknowledgeError()
             print("Nyasmith Switcher encountered an error: acknowledged.")
         reached = self.getPosition()
