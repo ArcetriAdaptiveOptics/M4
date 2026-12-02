@@ -65,7 +65,7 @@ _TYPE_HASHES = {
     "ks:sm:setpoint_dof": 1527609140,
     "ks:sm:loop": 1462853566,
     "ks:sm:stop_motion": 1758558376,
-    "ks:hp:global_health": 378662826, # 378666763,
+    "ks:hp:global_health": 378666763,
     "ks:sm:global_health": 152551647,
 }
 
