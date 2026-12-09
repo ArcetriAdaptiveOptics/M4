@@ -44,7 +44,7 @@ _DEFAULT_FILTER_VERSION = 17
 _TOPIC_HASHES = {
     "ks:hp:mirror_pos": 1904128233,
     "ks:hp:setpoint_dof": -248262858,
-    "ks:hp:loop": 1745619774, # -684421844,
+    "ks:hp:loop": -684421844,
     "ks:hp:stop_motion": 532458397,
     "ks:acknowledge_error": 129238901,
     "ks:sm:pos": 1956015431,
