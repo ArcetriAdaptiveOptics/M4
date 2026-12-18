@@ -23,9 +23,11 @@ stations in `NasmythPosition`.
 from __future__ import annotations
 
 import logging as _logging
+import math as _math
 import struct as _struct
 import time as _time
 from contextlib import contextmanager as _ctm
+from dataclasses import dataclass as _dataclass
 from enum import IntEnum as _IntEnum
 from enum import IntFlag as _IntFlag
 
@@ -63,7 +65,7 @@ _TYPE_HASHES = {
     "ks:acknowledge_error": -1555128981,
     "ks:sm:pos": -1188135038,
     "ks:sm:setpoint_dof": 1527609140,
-    "ks:sm:loop": 1462853566,
+    "ks:sm:loop": -2099013606, #1462853566,
     "ks:sm:stop_motion": 1758558376,
     "ks:hp:global_health": 378666763,
     "ks:sm:global_health": 152551647,
@@ -161,8 +163,55 @@ _GROUP_BUSY_FLAGS = (
 )
 #: Group flags meaning that the device is in error.
 _GROUP_ERROR_FLAGS = GroupStatus.ERROR_STOP | GroupStatus.ERROR
-#: Age [s] after which a cached telemetry sample is reported as stale.
-_STALE_AFTER = 1.0
+#: Nominal publish period [s] of the telemetry topics read here, from the
+#: ``rate_hz`` values of the KS configuration (``KSController Configuration.yaml``).
+_TOPIC_PERIODS = {
+    "ks:hp:mirror_pos": 0.1,
+    "ks:hp:global_health": 0.1,
+    "ks:sm:pos": 10.0,
+    "ks:sm:global_health": 0.1,
+}
+#: A cached sample is reported as stale when older than
+#: ``_STALE_FACTOR * period + _STALE_MARGIN`` seconds.
+_STALE_FACTOR = 2.0
+_STALE_MARGIN = 0.5
+
+
+def _stale_after(topic: str) -> float:
+    """Age [s] after which a sample of ``topic`` is considered stale."""
+    return _STALE_FACTOR * _TOPIC_PERIODS.get(topic, 1.0) + _STALE_MARGIN
+
+
+@_dataclass(frozen=True)
+class _Sample:
+    """Metadata of the last accepted sample of a telemetry topic."""
+
+    #: KS publish time [s since 1970] from the header, None if unavailable.
+    timestamp: float | None
+    #: KS per-topic sample sequence number from the header, None if unavailable.
+    sample_seq: int | None
+    #: Local ``time.monotonic()`` of the poll that received the sample.
+    received: float
+    #: Index of the local poll that received the sample.
+    poll: int
+
+
+def _is_published_after(sample: _Sample, reference: _Sample | None) -> bool:
+    """
+    Whether ``sample`` was published no earlier than ``reference``.
+
+    KS timestamps are compared when both are available: they come from the same
+    KS clock, so no clock synchronisation with this host is needed. Otherwise
+    the sample must have been received in a later poll than the reference
+    (a poll counter is used, as clock reads may tie on coarse clocks). The
+    fallback is conservative: a later poll does not strictly guarantee a later
+    publish, but a same-poll sample is never trusted.
+    """
+    if reference is None:
+        return True
+    if sample.timestamp is not None and reference.timestamp is not None:
+        return sample.timestamp >= reference.timestamp
+    return sample.poll > reference.poll
 
 
 def _encode_varint(value: int) -> bytes:
@@ -367,6 +416,42 @@ def _extract_fixed32_fields(payload: bytes) -> dict[int, list[int]]:
     return fields
 
 
+def _to_int32(value: int) -> int:
+    value &= 0xFFFFFFFF
+    return value - (1 << 32) if value >= (1 << 31) else value
+
+
+def _decode_header(filter_frame: bytes, header: bytes) -> tuple[float | None, int | None]:
+    """
+    Extract ``(timestamp, sample_seq)`` from a KS header frame.
+
+    The header follows ``Header`` in ``metadata.proto``: 1 ``timestamp``
+    (double, s since 1970), 2 ``topicId``, 3 ``sampleSeq``, 4 ``typeHash``.
+    An unparseable header yields ``(None, None)`` so that the payload can still
+    be used. A ``topicId`` that differs from the filter frame raises
+    ``ValueError``, as the EELT console rejects such packets too.
+    """
+    try:
+        fields = _extract_scalar_fields(header)
+    except ValueError:
+        return None, None
+
+    topic_id = fields.get(2)
+    if isinstance(topic_id, int) and len(filter_frame) >= 4:
+        expected = _struct.unpack(">i", filter_frame[:4])[0]
+        if _to_int32(topic_id) != expected:
+            raise ValueError("Header topicId does not match the filter frame")
+
+    timestamp = fields.get(1)
+    if not isinstance(timestamp, float) or not (
+        _math.isfinite(timestamp) and timestamp > 0
+    ):
+        timestamp = None
+    sample_seq = fields.get(3)
+    sample_seq = _to_int32(sample_seq) if isinstance(sample_seq, int) else None
+    return timestamp, sample_seq
+
+
 def _as_nasmyth_position(position) -> NasmythPosition:
     if isinstance(position, str):
         try:
@@ -391,22 +476,31 @@ class _KsDeviceMixin:
     Shared KS plumbing: command publishing, telemetry polling and group status.
 
     Subclasses must create ``self._sub`` / ``self._pub``, call
-    :meth:`_init_ks_state`, subscribe to ``self._health_filter`` and implement
-    :meth:`_decode_telemetry`.
+    :meth:`_init_ks_state`, subscribe to ``self._position_filter`` and
+    ``self._health_filter`` and implement :meth:`_decode_telemetry`.
     """
 
     _device_name = "KS device"
     _default_motion_timeout = 120.0
 
-    def _init_ks_state(self, health_topic: str, command_topics) -> None:
+    def _init_ks_state(
+        self, position_topic: str, health_topic: str, command_topics
+    ) -> None:
         self._topic_sample_seq: dict[str, int] = {
             topic: 0 for topic in command_topics
         }
-        self._health_filter = _build_filter_frame(
-            _TOPIC_HASHES[health_topic], self.filter_version
-        )
+        self._topic_by_filter: dict[bytes, str] = {}
+        self._samples: dict[bytes, _Sample] = {}
+        self._poll_count = 0
+        self._position_filter = self._register_topic(position_topic)
+        self._health_filter = self._register_topic(health_topic)
         self._group_status = GroupStatus(0)
-        self._last_rx: dict[bytes, float] = {}
+        self._motion_end_sample: _Sample | None = None
+
+    def _register_topic(self, topic: str) -> bytes:
+        topic_filter = _build_filter_frame(_TOPIC_HASHES[topic], self.filter_version)
+        self._topic_by_filter[topic_filter] = topic
+        return topic_filter
 
     # ---------------------------------------------------------------- status
 
@@ -422,7 +516,7 @@ class _KsDeviceMixin:
             with ``GroupStatus.MOVING in status``. ``GroupStatus(0)`` is
             returned if no ``global_health`` sample was received yet.
         """
-        self._refresh(self._health_filter, "global_health")
+        self._refresh(self._health_filter)
         return self._group_status
 
     def isMoving(self) -> bool:
@@ -431,6 +525,47 @@ class _KsDeviceMixin:
         ``HOMING`` or ``TEST_MOVE`` is set in the group status.
         """
         return bool(self.getGroupStatus() & _GROUP_BUSY_FLAGS)
+
+    def getTelemetryInfo(self) -> dict[str, dict]:
+        """
+        Gets freshness information on the last sample of each telemetry topic.
+
+        Returns
+        -------
+        info: dict
+            One entry per topic (e.g. ``"ks:hp:mirror_pos"``) with keys:
+
+            - ``timestamp``: KS publish time [s since 1970], ``None`` if the
+              header carried none. ``time.time() - timestamp`` is the sample
+              age only if the KS and this host clocks are synchronised.
+            - ``sample_seq``: KS sample sequence number, ``None`` if unknown.
+            - ``received_ago``: seconds since the sample was received here.
+            - ``stale``: whether ``received_ago`` exceeds the expected publish
+              period of the topic (with margin).
+
+            All values are ``None`` (``stale`` True) for topics never received.
+        """
+        self._poll_telemetry()
+        now = _time.monotonic()
+        info: dict[str, dict] = {}
+        for topic_filter, topic in self._topic_by_filter.items():
+            sample = self._samples.get(topic_filter)
+            if sample is None:
+                info[topic] = {
+                    "timestamp": None,
+                    "sample_seq": None,
+                    "received_ago": None,
+                    "stale": True,
+                }
+                continue
+            received_ago = now - sample.received
+            info[topic] = {
+                "timestamp": sample.timestamp,
+                "sample_seq": sample.sample_seq,
+                "received_ago": received_ago,
+                "stale": received_ago > _stale_after(topic),
+            }
+        return info
 
     def waitForMotionEnd(
         self,
@@ -475,10 +610,12 @@ class _KsDeviceMixin:
         timeout = self._default_motion_timeout if timeout is None else float(timeout)
         t0 = _time.monotonic()
         seen_busy = False
+        self._motion_end_sample = None
         while True:
             self._poll_telemetry()
             now = _time.monotonic()
-            received = self._last_rx.get(self._health_filter)
+            sample = self._samples.get(self._health_filter)
+            received = None if sample is None else sample.received
             if received is not None and received >= t0:
                 status = self._group_status
                 if status & _GROUP_ERROR_FLAGS:
@@ -494,6 +631,7 @@ class _KsDeviceMixin:
                             self._device_name,
                             start_timeout,
                         )
+                    self._motion_end_sample = sample
                     return status
             if now - t0 >= timeout:
                 if received is None or received < t0:
@@ -519,23 +657,68 @@ class _KsDeviceMixin:
             latest[frames[0] if frames else b""] = frames
 
         updated: set[bytes] = set()
+        now = _time.monotonic()
+        self._poll_count += 1
         for topic_filter, frames in latest.items():
             try:
+                if len(frames) == 3:
+                    timestamp, sample_seq = _decode_header(frames[0], frames[1])
+                else:
+                    timestamp, sample_seq = None, None
                 self._decode_telemetry(frames)
             except ValueError as exc:
                 _logger.warning("Invalid KS telemetry sample: %s", exc)
                 continue
-            self._last_rx[topic_filter] = _time.monotonic()
+            self._samples[topic_filter] = _Sample(
+                timestamp, sample_seq, now, self._poll_count
+            )
             updated.add(topic_filter)
         return updated
 
-    def _refresh(self, topic_filter: bytes, label: str) -> None:
+    def _refresh(self, topic_filter: bytes) -> None:
         self._poll_telemetry()
-        received = self._last_rx.get(topic_filter)
-        if received is None or _time.monotonic() - received > _STALE_AFTER:
+        topic = self._topic_by_filter[topic_filter]
+        sample = self._samples.get(topic_filter)
+        if sample is None or _time.monotonic() - sample.received > _stale_after(topic):
             _logger.warning(
-                "No recent %s sample received. Reading last stored value.", label
+                "No recent %s sample received. Reading last stored value.", topic
             )
+
+    def _waitForPositionAfterMotion(
+        self, timeout: float | None = None, poll_interval: float = 0.1
+    ) -> bool:
+        """
+        Block until a position sample published after the end of the last
+        motion (as detected by :meth:`waitForMotionEnd`) is received.
+
+        Without this, the position read right after the motion may predate it,
+        notably for ``sm_pos`` which the KS publishes only every 10 s.
+
+        The motion itself already succeeded at this point, so a missing fresh
+        sample (e.g. telemetry hiccup or a KS clock step) does not raise: a
+        warning is logged and False is returned, leaving the last stored
+        position in place.
+        """
+        topic = self._topic_by_filter[self._position_filter]
+        timeout = 2 * _stale_after(topic) if timeout is None else float(timeout)
+        t0 = _time.monotonic()
+        while True:
+            self._poll_telemetry()
+            sample = self._samples.get(self._position_filter)
+            if sample is not None and _is_published_after(
+                sample, self._motion_end_sample
+            ):
+                return True
+            if _time.monotonic() - t0 >= timeout:
+                _logger.warning(
+                    "%s: no %s sample published after the end of the motion "
+                    "within %.1f s. Returning the last stored position.",
+                    self._device_name,
+                    topic,
+                    timeout,
+                )
+                return False
+            _time.sleep(poll_interval)
 
     def _decode_telemetry(self, frames: list[bytes]) -> None:
         raise NotImplementedError
@@ -582,11 +765,10 @@ class M4Hexapode(_KsDeviceMixin):
 
         self._position = _np.zeros(6)
         self._axis_status = tuple(AxisStatus(0) for _ in range(6))
-        self._init_ks_state("ks:hp:global_health", _HP_COMMAND_TOPICS)
-
-        self._mirror_pos_filter = _build_filter_frame(
-            _TOPIC_HASHES["ks:hp:mirror_pos"], self.filter_version
+        self._init_ks_state(
+            "ks:hp:mirror_pos", "ks:hp:global_health", _HP_COMMAND_TOPICS
         )
+        self._mirror_pos_filter = self._position_filter
 
         self._context = _zmq.Context()
         self._sub = self._context.socket(_zmq.SUB)
@@ -619,7 +801,7 @@ class M4Hexapode(_KsDeviceMixin):
             The current position of the hexapod actuators after sending the 
             command.
         """
-        self._refresh(self._mirror_pos_filter, "mirror_pos")
+        self._refresh(self._mirror_pos_filter)
         return self._position.copy()
 
     def getAxisStatus(self) -> tuple[AxisStatus, ...]:
@@ -631,7 +813,7 @@ class M4Hexapode(_KsDeviceMixin):
         status: tuple[AxisStatus, ...]
             One :class:`AxisStatus` bitfield per leg.
         """
-        self._refresh(self._health_filter, "global_health")
+        self._refresh(self._health_filter)
         return self._axis_status
 
     def setPosition(
@@ -660,7 +842,8 @@ class M4Hexapode(_KsDeviceMixin):
             arcseconds.
         wait: bool, optional
             If True, block until the motion is over (see
-            :meth:`waitForMotionEnd`). Default False.
+            :meth:`waitForMotionEnd`) and until a ``mirror_pos`` sample
+            published after it is received. Default True.
         timeout: float, optional
             Maximum waiting time [s] when ``wait`` is True.
 
@@ -680,10 +863,11 @@ class M4Hexapode(_KsDeviceMixin):
         self._send_command("ks:hp:setpoint_dof", payload)
         if wait:
             self.waitForMotionEnd(timeout)
+            self._waitForPositionAfterMotion()
         if self.getGroupStatus() in (GroupStatus.ERROR, GroupStatus.ERROR_STOP):
             self.acknowledgeError()
             print("Hexapod encountered an error: acknowledged.")
-            self._logger.error("Hexapod encountered an error and was acknowledged.")
+            _logger.error("Hexapod encountered an error and was acknowledged.")
         return self.getPosition()
 
     # def getPositionInM(self) -> _np.ndarray:
@@ -802,11 +986,8 @@ class NyasmithSwitcher(_KsDeviceMixin):
         self._setpoint_deg = _np.nan
         self._commanded_deg = _np.nan
         self._axis_status = AxisStatus(0)
-        self._init_ks_state("ks:sm:global_health", _SM_COMMAND_TOPICS)
-
-        self._sm_pos_filter = _build_filter_frame(
-            _TOPIC_HASHES["ks:sm:pos"], self.filter_version
-        )
+        self._init_ks_state("ks:sm:pos", "ks:sm:global_health", _SM_COMMAND_TOPICS)
+        self._sm_pos_filter = self._position_filter
 
         self._owns_pub = _pub is None
         self._owns_context = _context is None
@@ -876,7 +1057,7 @@ class NyasmithSwitcher(_KsDeviceMixin):
         status: AxisStatus
             Drive status bitfield.
         """
-        self._refresh(self._health_filter, "global_health")
+        self._refresh(self._health_filter)
         return self._axis_status
 
     def getStatus(self) -> dict:
@@ -908,11 +1089,13 @@ class NyasmithSwitcher(_KsDeviceMixin):
         """
         Commands the switching mechanism to one of the pre-set positions.
 
-        By default the command is non-blocking: the movement takes time, so the
-        returned value is the last position reported by the KS, not the target.
-        With ``wait=True`` the call blocks until the motion is over (see
-        :meth:`waitForMotionEnd`) and a warning is logged if the reported
-        position differs from the target.
+        With ``wait=True`` (default) the call blocks until the motion is over
+        (see :meth:`waitForMotionEnd`), then until an ``sm_pos`` sample
+        published after the end of the motion is received, and logs a warning
+        if that position differs from the target. Since the KS publishes
+        ``sm_pos`` every 10 s, this adds up to ~10 s after the motion ends.
+        With ``wait=False`` the returned value is the last position reported
+        by the KS, not the target.
 
         Parameters
         ----------
@@ -920,7 +1103,8 @@ class NyasmithSwitcher(_KsDeviceMixin):
             Target station: ``NAS_A`` (1), ``NAS_B`` (2) or ``PARK`` (3).
             Strings are matched case-insensitively against the enum names.
         wait: bool, optional
-            If True, block until the motion is over. Default False.
+            If True, block until the motion is over and its final position is
+            reported. Default True.
         timeout: float, optional
             Maximum waiting time [s] when ``wait`` is True.
 
@@ -941,6 +1125,7 @@ class NyasmithSwitcher(_KsDeviceMixin):
             return self.getPosition()
 
         self.waitForMotionEnd(timeout)
+        self._waitForPositionAfterMotion()
         if self.getGroupStatus() in (GroupStatus.ERROR, GroupStatus.ERROR_STOP):
             self.acknowledgeError()
             print("Nyasmith Switcher encountered an error: acknowledged.")
@@ -1002,7 +1187,7 @@ class NyasmithSwitcher(_KsDeviceMixin):
             self._context.term()
 
     def _update(self) -> None:
-        self._refresh(self._sm_pos_filter, "sm_pos")
+        self._refresh(self._sm_pos_filter)
 
     def _decode_telemetry(self, frames: list[bytes]) -> None:
         if len(frames) != 3:
