@@ -49,7 +49,9 @@ _OPCUA_DEVICES = ("parSlider", "rmSlider", "angleRotator", "par", "rm", "tempSen
 #      platform and set up logging accordingly     #
 # ------------------------------------------------ #
 import os
-_wsname = os.getlogin()
+import getpass
+_wsname = getpass.getlogin()#_wsname = os.getlogin()
+
 if _wsname == 'optdev':
     import Microgate.utils.setupLog as setupLog # type: ignore
     setupLog.consoleProfile()
