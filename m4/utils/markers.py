@@ -16,7 +16,7 @@ phasemapname = "surfMap.fits"
 fringesname = "fringesImage.fits"
 markcentername = "markerCenter.ini"
 markerfolder = 'Markers'
-markersPath = os.path.join(opt.folders.BASE_DATA_PATH,markerfolder)  # folder where markers data are saved
+markersPath = os.path.join(opt.folders.OPT_DATA_ROOT_FOLDER,markerfolder)  # folder where markers data are saved
 # modificare interferometer per aggiungere loadConfiguration
 #markersConfig = "D:/config/20240608_negativeMarkersMask50mm.ini"  # negative mask (pass inside marker area)
 markersDiam = 7
@@ -28,6 +28,23 @@ mlist1 = [
     6,
     8,
 ]  # removed the act out of symmetry, or the fitEllipse will find an ellipse
+
+
+def measureMarkerPos(tn=None, interf=None):
+    if tn is None:
+        tn = acquireMarkersData(interf)
+    print(tn)
+    img = loadMarkersData(tn)
+    pos = findMarkers(img)
+    c0 = findMarkersOrigin(pos)
+    fname = os.path.join(markersPath, tn, markcentername)
+    fl = open(fname, "w")
+    fl.write("[PARABOLA]" + "\n")
+    data = "center  = [{:.2f},{:.2f}]".format(c0[0], c0[1])
+    print(data)
+    fl.write(data)
+    fl.close()
+    return c0
 
 
 def acquireMarkersData(interf, markersconfig = None):
@@ -48,6 +65,7 @@ def acquireMarkersData(interf, markersconfig = None):
     q =  interf.acquire_map()  # this is requested since the detector image has no processing to add the mask
     q = interf.into_full_frame(q)
     ima = interf.acquire_detector()
+    ima = intensity_thresholding(ima, int_threshold=0.6)
     imamask = np.ones(ima.shape)
     imamask[ima < 0.6 * np.nanmean(ima)] = 0  # was 2x
     ima = np.ma.masked_array(ima, -1 * imamask + 1)
@@ -59,6 +77,56 @@ def acquireMarkersData(interf, markersconfig = None):
     print(tn)
     return tn
 
+
+def loadMarkersData(tn):
+    """
+    Parameters
+    ----------
+    tn: string
+        folder where data are saved
+    Returns
+    ----------
+    img: masked array
+        detector image
+    """
+    imgname = os.path.join(markersPath, tn, fringesname)
+    img = opt.read_phasemap(imgname)  # img     = read_data.readFits_data(imgname)
+    return img
+
+
+def findMarkers(img, surfthresh=[0.3,1.5]):
+    """
+    This function find the markers in a detector image. The frame is supposed to be masked with a markers mask (individual mask diameters larger than actual markers size)
+    Parameters
+    ----------
+    img: masked array
+        masked detector image
+    Returns
+    ----------
+    mpos: array (2xn)
+        markers position (same coordinate order as the frame
+    """
+    mpos = pa.rawMarkersPos(img)
+    print('Markers detected, areal sizes are:')
+    print(mpos["area"])
+    npix = 3.14 * (markersDiam / 2) ** 2
+    print('Searching for markers with expected area:',npix)
+    #thresh = [np.fix((1-surfthresh) * npix),np.fix((1+surfthresh) * npix)]
+    thresh = [np.fix((surfthresh[0]) * npix),np.fix((surfthresh[1]) * npix)]
+
+    print('Filtering in the area range:',thresh[0],thresh[1])
+    pos = pa.filterMarkersPos(mpos, thresh[0],thresh[1])
+    mpos = np.array([pos[1, :], pos[0, :]])
+    return mpos
+
+
+def intensity_thresholding(ima, int_threshold=0.6):
+    '''
+    '''
+    imamask = np.ones(ima.shape)
+    imamask[ima < 0.6 * np.nanmean(ima)] = 0  # was 2x
+    ima = np.ma.masked_array(ima, -1 * imamask + 1)
+    return ima
 
 def getParCenter(tn=None):
     """
@@ -84,44 +152,7 @@ def getParCenter(tn=None):
     return parCenter
 
 
-def loadMarkersData(tn):
-    """
-    Parameters
-    ----------
-    tn: string
-        folder where data are saved
-    Returns
-    ----------
-    img: masked array
-        detector image
-    """
-    imgname = os.path.join(markersPath, tn, fringesname)
-    img = read_data.read_phasemap(imgname)  # img     = read_data.readFits_data(imgname)
-    return img
 
-
-def findMarkers(img, surfthresh=0.6):
-    """
-    This function find the markers in a detector image. The frame is supposed to be masked with a markers mask (individual mask diameters larger than actual markers size)
-    Parameters
-    ----------
-    img: masked array
-        masked detector image
-    Returns
-    ----------
-    mpos: array (2xn)
-        markers position (same coordinate order as the frame
-    """
-    mpos = pa.rawMarkersPos(img)
-    print('Markers detected, areal sizes are:')
-    print(mpos["area"])
-    npix = 3.14 * (markersDiam / 2) ** 2
-    print('Searching for markers with expected area:',npix)
-    thresh = [np.fix((1-surfthresh) * npix),np.fix((1+surfthresh) * npix)]
-    print('Filtering in the area range:',thresh[0],thresh[1])
-    pos = pa.filterMarkersPos(mpos, thresh[0],thresh[1])
-    mpos = np.array([pos[1, :], pos[0, :]])
-    return mpos
 
 
 def findMarkersOrigin(pos):
@@ -143,22 +174,6 @@ def findMarkersOrigin(pos):
     c0 = np.real(c0)
     return c0
 
-
-def measureMarkerPos(tn=None, interf=None):
-    if tn is None:
-        tn = acquireMarkersData(interf)
-    print(tn)
-    img = loadMarkersData(tn)
-    pos = findMarkers(img)
-    c0 = findMarkersOrigin(pos)
-    fname = os.path.join(markersPath, tn, markcentername)
-    fl = open(fname, "w")
-    fl.write("[PARABOLA]" + "\n")
-    data = "center  = [{:.2f},{:.2f}]".format(c0[0], c0[1])
-    print(data)
-    fl.write(data)
-    fl.close()
-    return c0
 
 
 '''
