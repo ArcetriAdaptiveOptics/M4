@@ -83,6 +83,17 @@ configfilename = 'userconfiguration.yaml'
 # fn = ufp.folders
 
 def saveOTTStatus(basep, tn, theott, save_temperatures = False):
+    """
+    This function saves the relevant information about the current OTT configuration, in terms of components orientation and relative positioning.
+    parameters
+    ----------
+    basep: string
+        the base path where to save the OTT structure
+    tn:  string
+        the specific tracknum where to save the data
+    save_temperatures: bool
+        keyword to trigger or not the saving of the temperatures file
+    """
     thefold = os.path.join(basep,tn)
     print('Saving the OTT status in: '+ thefold)
     ottstat.save_positions(thefold, theott)
@@ -91,6 +102,20 @@ def saveOTTStatus(basep, tn, theott, save_temperatures = False):
 
 
 def read_userconfig(masterkey,label="BASE"):
+    """
+    The function reads the user configuration file and returns the values in the wanted key    
+    Parameters
+    ----------
+    masterkey:  string
+        the base key where to extract the value from
+    label: string
+        a second-level key
+    Returns
+    z: 
+        the wanted configuration value
+    ----------
+
+    """
     myconf = lya(os.path.join(opticalib.folders.CONFIGURATION_FOLDER,configfilename))
     theconf = myconf[masterkey]
     z = theconf.get(label)
@@ -100,6 +125,16 @@ def read_userconfig(masterkey,label="BASE"):
         return z
 
 def userconfig_info():
+    """
+    The function prints all the keys in the configuration file    
+    Parameters
+    ----------
+
+    Returns
+    ----------
+
+    """
+
     keys = ['CONFIGURATION4D','OTTMECH','OTTCAL','MEASUREMENT','DM_CONFIG','IFF_PROCESSING']
     val = []
     for i in keys:
@@ -111,6 +146,18 @@ def userconfig_info():
             print(t, '  --> ', a.get(t))
 
 def get_4Doffset(tn):
+    """
+    The function reads the camera settings file in a specific tracknum and returns the camera offset values
+    Parameters
+    ----------
+    tn: string
+        the tracknum where to search the camera setting file
+    Returns
+    ----------
+    offs: tuple
+        a 2 values tuple with the camera offset
+    """
+
     sett = opticalib.get_camera_settings(tn)
     offs = sett[2:4]
     #camsett =  opticalib.get_file_list(tn,key = 'Setting')
@@ -123,6 +170,21 @@ def get_4Doffset(tn):
             
    
 def into_full_frame(img, offs):
+    """
+    The function inserts a given frame into a standard full frame (2048,2048) based on the offset values
+    Parameters
+    ----------
+    img: masked array
+        the image to be full_framed
+    offs: tuple
+        the offset values
+    Returns
+    ----------
+    fullimg: masked array
+        the full_frames image
+
+    """
+
     off = offs.copy()
     off = np.flip(off)
     nfullpix = np.array([2048, 2048])
@@ -138,6 +200,19 @@ def into_full_frame(img, offs):
     return fullimg
 
 def load_remapped_parabola(partn = None):
+    """
+    The function loads the fits file containing the map of the Parabolic mirror after geometric remapping based on markers. 
+    !!! The result is SURFACE, SINGLE PASS. Multiply by -2 to obtain the current cavity offset.
+    Parameters
+    ----------
+    partn: string
+        the tracknum where the image is stored
+    Returns
+    ----------
+    fullimg: masked array
+        the remapped parabola
+
+    """
     myconfottcal = read_userconfig('OTTCAL')
     the_partn = myconfottcal['remappedpar_tn'] if partn is None else partn
     parabolamap  = opticalib.load_fits(os.path.join(opticalib.folders.OPT_DATA_ROOT_FOLDER,'ParabolaRemapped',the_partn,'par_remapped.fits'))
@@ -146,11 +221,37 @@ def load_remapped_parabola(partn = None):
     return parabolamap
 
 def register_remapped_parabola(partn = None, footprint=None):
+    """
+    The function loads the file of the remapped parabola remapped and shift it according to the current footpint.
+    The defaults are set to None as the SW will automatically search for the last file in the folder
+    Parameters
+    ----------
+
+    Returns
+    ----------
+
+    """
+    '''
     thepar = load_remapped_parabola()
     c0 = mrk.readParCenter()
-    thepar = np.shift(thepar
+    thepar = np.shift(thepar,
+    '''
+    pass
 
 def fit_ott_zernike(img, zlist):
+    """
+    The function computes the Zernike coefficients on a frame, considering the  Parabola map as the Zernike unitary circle.
+    Parameters
+    ----------
+    img: masked array
+        the image where to compute the Zernikes
+    zlist: list
+        the list of Zernike indexes to be fitted, starting from 1=piston
+    Returns
+    ----------
+    cc: tuple
+        the Zernike coefficients
+    """
     parmap = load_remapped_parabola()
     zfitg = mdl.ZernikeFitter(parmap)
     cc, _ = zfitg.fit(img, zlist)
@@ -211,7 +312,8 @@ class OTTScripts:
 
     def retractReferenceMirror(self):
         """
-        This function moves the Reference Mirror to the defined position outside the PAR footprint when measuring M4.
+        This function moves the Reference Mirror to the defined position outside the PAR footprint when measuring M4
+
         Parameters
         ----------
 
@@ -358,18 +460,17 @@ class OTTScripts:
 
     def alignOTT(self, nframes, move=0, removePar=True):
         """
-                This function correct the RefMirror orientation to minimioze the tilt as seen on the RefMirror footprint.
-                Parameters
-                ----------
-                nframes   :  int
-                    Number of frames to be averaged to acquire the image for computing the Zernik
-        e to be corrected
-                move      :  int
-                   Flag to indicate whether to apply the correction movement (1) or not (0)
-                removePar :  bool
-                    Flag to indicate whether the PAR figure shall be removed or not.
-                Returns
-                -------
+        This function correct the RefMirror orientation to minimioze the tilt as seen on the RefMirror footprint.
+        Parameters
+        ----------
+        nframes   :  int
+            Number of frames to be averaged to acquire the image for computing the Zernike to be corrected
+            move      :  int
+               Flag to indicate whether to apply the correction movement (1) or not (0)
+            removePar :  bool
+                Flag to indicate whether the PAR figure shall be removed or not.
+        Returns
+        -------
         """
         zz = np.array([0, 1])
         dd = np.array([3, 4])
@@ -486,8 +587,24 @@ class OTTScripts:
         return tncal
 
     def currentMisalignment(self, cavity_or_dm = 'cavity', nframes = 16, removePar = True):
-        '''
-        '''
+        """
+        The function collects n interferometer frames and computes the alignment Zernikesover the Parabola map
+        Parameters
+        ----------
+        cavity_or_dm: string
+            a string to select the 4D configuration file to be loaded, either the one for the M4 segment or the RB
+        nframes: int
+            the number of frames to average together
+        removePar: bool
+            to flat if the PAR map shall be removed from the computation or not
+        Returns
+        ----------
+        zernm: array
+            the Zernike coefficients (averaged over the n frames)
+        zernerr: array
+            the StD, per Zernike, computed over the nframes as an indication of the measurement error, or measurement repeatability 
+        """
+
         self.config4D4Alignment(cavity_or_dm)
         doit, tnPar = self._checkAlignmInfo(0, removePar)
         zernres = []
@@ -508,7 +625,8 @@ class OTTScripts:
         The function communicates with the 4D Focus SW to load the interferometer configuration file to enable the optical alignment.
         Parameters
         ----------
-
+        cavity_or_dm: string
+            a string to select the 4D configuration file to be loaded, either the one for the M4 segment or the RB
         Returns
         -------
         """
@@ -526,7 +644,8 @@ class OTTScripts:
         The function communicates with the 4D Focus SW to load the interferometer configuration file to enable the optical alignment.
         Parameters
         ----------
-
+        segment: int
+            the int indicating the segment ID to properly assemble the 4D configuration file
         Returns
         -------
         """
@@ -551,6 +670,22 @@ class OTTScripts:
 
 
     def _checkAlignmInfo(self, move, removePar):
+        """
+        The function packs conveniently some general information for the alignment procedures to allow the standardization of the call
+        Parameters
+        ----------
+        move: int
+            flag to select to move or not the actuator
+        removePar: bool
+            a flag to select if the PAR shall be removed or not
+        Returns
+        ----------
+        doit: bool
+            indicator to select if the movement shall be applied
+        tnPar: string
+            the tracknum with the remapped parabola
+        """
+
         if move == 0:
             print("Running in test mode, specify move=1 to actually align the OTT")
             doit = False
@@ -602,6 +737,19 @@ class MeasurementScripts:
         self.myconfmeas   = read_userconfig('MEASUREMENT')
 
     def acquireNoise(self,process = False):
+        """
+        This function collect a large number of 4D frames to estimate the current measurement noise.
+        Parameters
+        ----------
+        process: bool
+            a flag to select if the raw frames shall be converted into phasemaps or not. Since processing is very time consuming, the default is False. Frames can be processed at a later time
+
+        Returns
+        ----------
+        tn: string
+            the tracknum where the frames are saved
+        """
+
         '''
         '''
         self._interf.load_configuration(self.myconf4d['noiseconfig'])
@@ -619,12 +767,32 @@ class MeasurementScripts:
         return tn
 
     def analyzeNoise(tn):
+        """
+        The function computes the temporal strucure functions
+        Parameters
+        ----------
+
+        Returns
+        ----------
+
+        """
+
         dfpath = fn.OPD_IMAGES_ROOT_FOLDER + "/" + tn + "/"
         noise.convection_noise(dfpath, self.myconf.noise_tau_vector)
         noise.noise_vibrations(dfpath, self.myconf.noise.difftemplate)
 
 
     def acquireTimeSeries(self, nframes, delay=2):
+        """
+    
+        Parameters
+        ----------
+
+        Returns
+        ----------
+
+        """
+
         '''
         '''
         tn = self.meas.opticalMonitoring(nframes, delay)
@@ -632,6 +800,16 @@ class MeasurementScripts:
         return tn
 
     def analyzeTimeSeries(self, tn, zern2remove=[1, 2, 3],fitmode = 'global'):
+        """
+    
+        Parameters
+        ----------
+
+        Returns
+        ----------
+
+        """
+
         img = imgaz.average_frames(tn)
         zernfit = mdl.ZernikeFitter(img)
         img = zernfit.remove_zernike(img,zern2remove,fitmode)
@@ -654,6 +832,16 @@ class MeasurementScripts:
         pass
 
     def acquireCurrentFootprint(self, get_center=True):
+        """
+    
+        Parameters
+        ----------
+
+        Returns
+        ----------
+
+        """
+
         if get_center is True:
             markconf = self.myconf4d['circlemarkerconfig']
         if get_center is False:
@@ -663,6 +851,16 @@ class MeasurementScripts:
         return tn
 
     def measureFootprintCenter(self,tn, threshold=[0.3,1.4], save = False):
+        """
+    
+        Parameters
+        ----------
+
+        Returns
+        ----------
+
+        """
+
         '''
         The function loads a detector image and find the markers location based on a detection threshold. The function is supposed to be iterative untile all the markers are found
 
@@ -713,10 +911,30 @@ class M4Scripts:
 
 
     def initReconstructor(tn):
+        """
+    
+        Parameters
+        ----------
+
+        Returns
+        ----------
+
+        """
+
         self.flattening = opticalib.dmutils.flattening.Flattening(tn)
 
 
     def readBrickTemperature(self, filepath = None):
+        """
+    
+        Parameters
+        ----------
+
+        Returns
+        ----------
+
+        """
+
         tt = []
         for idx, subSys in enumerate(self.dm._aoClient.aoSystem.aoSubSystem):
             tmp = subSys.getStatus()
@@ -748,9 +966,29 @@ class M4Scripts:
         self.dm.set_shape(fcmd, incremental=incremental)
     
     def relax(self):
+        """
+    
+        Parameters
+        ----------
+
+        Returns
+        ----------
+
+        """
+
         self.dm.set_shape(-self.dm._last_cmd, differential = True, incremental = 10)
     
     def opticalFlat(self,nmodes, segmentId=[0,1], tn=None, modes2discard=2,nframes=4):
+        """
+    
+        Parameters
+        ----------
+
+        Returns
+        ----------
+
+        """
+
         print('Temporary implementation for DP: nmodes are flattened on both shells')
         if tn is None:
             tn = self.myconfdmconf['dm_defaultIFF']
@@ -763,6 +1001,16 @@ class M4Scripts:
         
 
     def acquireModalIFF(self, modes, segment, npushpull, n_repetitions=1,amp = None, shuffle = False, view = True):
+        """
+    
+        Parameters
+        ----------
+
+        Returns
+        ----------
+
+        """
+
         modalbase = 'mirror'
         theinterf = self.interf if view == False else None
         ampvec = opticalib.load_fits(os.path.join(opticalib.folders.IFFUNCTIONS_ROOT_FOLDER,self.myconfdmmeas['iff_modal_ampTN'],'ampVector.fits')) if (amp is None) else amp
@@ -771,6 +1019,16 @@ class M4Scripts:
         return tn
 
     def acquireZonalIFF(self, modes, segment, npushpull, n_repetitions=1,amp = None, shuffle = False, view = True):
+        """
+    
+        Parameters
+        ----------
+
+        Returns
+        ----------
+
+        """
+
         modalbase = 'zonal'
         theinterf = self.interf if view == False else None
         ampconf = pval(self.myconfdmmeas['iff_zonal_amp'])
@@ -781,9 +1039,29 @@ class M4Scripts:
         return tn
 
     def iffProcess(tn):
+        """
+    
+        Parameters
+        ----------
+
+        Returns
+        ----------
+
+        """
+
         self.ifp.process(tn, save = True, rebin=myconfiffproc["rebinfactor"])
 
     def iffSingleSegmentProcess(self, tnlist, remove_mean = True, remove_median = False):
+        """
+    
+        Parameters
+        ----------
+
+        Returns
+        ----------
+
+        """
+
         self.ifp.process(tnlist, save = True, rebin=myconfiffproc["rebinfactor"])
         tnout = []
         for i in tnlist:
@@ -795,6 +1073,15 @@ class M4Scripts:
         pass
 
     def generalIffAcquisition(self, modes, amp, modalbase,npushpull, shuffle,n_repetitions, segment = None, interferometer = None):
+        """
+    
+        Parameters
+        ----------
+
+        Returns
+        ----------
+
+        """
         
        # ampvec = opticalib.load_fits(os.path.join(opticalib.folders.IFFUNCTIONS_ROOT_FOLDER,myconfdmmeas['iff_modal_ampTN'],'ampVector.fits'))
         template = np.ones(npushpull)
@@ -819,6 +1106,16 @@ class M4Scripts:
         return tn
        
     def fitZernCommand(tn, nmodes, tid, roiid=None,n2discard = 2):
+        """
+    
+        Parameters
+        ----------
+
+        Returns
+        ----------
+
+        """
+
     #print(tn)
         f = self.initReconstructor(tn)
         #f = Flattening(tn)
