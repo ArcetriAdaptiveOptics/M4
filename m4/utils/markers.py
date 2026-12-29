@@ -21,13 +21,7 @@ markersPath = os.path.join(opt.folders.OPT_DATA_ROOT_FOLDER,markerfolder)  # fol
 #markersConfig = "D:/config/20240608_negativeMarkersMask50mm.ini"  # negative mask (pass inside marker area)
 markersDiam = 7
 mlist0 = [2, 3, 4]
-mlist1 = [
-    0,
-    1,
-    5,
-    6,
-    8,
-]  # removed the act out of symmetry, or the fitEllipse will find an ellipse
+mlist1 = [0, 1,5, 6, 8]  # removed the act out of symmetry, or the fitEllipse will find an ellipse. these are markers on a circle to identify the center
 
 
 def measureMarkerPos(tn=None, threshold=[0.3,1.4], save=False, interf=None):
@@ -132,7 +126,7 @@ def intensity_thresholding(ima, int_threshold=0.6):
     ima = np.ma.masked_array(ima, -1 * imamask + 1)
     return ima
 
-def getParCenter(tn=None):
+def readParCenter(tn=None):
     """
     This function read the file with marker pattern center
     Parameters
@@ -171,7 +165,11 @@ def findMarkersOrigin(pos):
     parC0: array (2x1)
         center of par
     """
-
+    print('Searching the center of the markers pattern using the following list:')
+    print(mlist1)
+    figure()
+    plot(pos[0,:],pos[1,:],'o')
+    plot(pos[0,mlist1],pos[1,mlist1],'+')
     c0, axs0, r0 = pa._fitEllipse(
         pos[0, mlist1], pos[1, mlist1]
     )  # we use just the outer ring and swap coord

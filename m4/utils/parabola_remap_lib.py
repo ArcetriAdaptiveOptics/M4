@@ -202,6 +202,7 @@ def getMarkers(tn, flip=False, diam=24, thr=0.2):
     return pos
 
 def getMarkers_from_intensity(tn):
+    #qui uniformare con uso di findMarkers e threshold
     fl = osu.get_file_list(tn, key='20')
     nf = len(fl)
     mpos = []

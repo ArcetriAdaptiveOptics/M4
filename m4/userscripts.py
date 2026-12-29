@@ -137,7 +137,7 @@ def into_full_frame(img, offs):
     fullimg = np.ma.masked_array(fullimg, fullmask)
     return fullimg
 
-def get_parabola_calibration(partn = None):
+def load_remapped_parabola(partn = None):
     myconfottcal = read_userconfig('OTTCAL')
     the_partn = myconfottcal['remappedpar_tn'] if partn is None else partn
     parabolamap  = opticalib.load_fits(os.path.join(opticalib.folders.OPT_DATA_ROOT_FOLDER,'ParabolaRemapped',the_partn,'par_remapped.fits'))
@@ -145,8 +145,13 @@ def get_parabola_calibration(partn = None):
     print('Calibration and processing Tracknum is: ',the_partn)
     return parabolamap
 
+def register_remapped_parabola(partn = None, footprint=None):
+    thepar = load_remapped_parabola()
+    c0 = mrk.readParCenter()
+    thepar = np.shift(thepar
+
 def fit_ott_zernike(img, zlist):
-    parmap = get_parabola_calibration()
+    parmap = load_remapped_parabola()
     zfitg = mdl.ZernikeFitter(parmap)
     cc, _ = zfitg.fit(img, zlist)
     return cc
@@ -648,8 +653,12 @@ class MeasurementScripts:
         #run parabola_remap_lib.register_par(regconf)
         pass
 
-    def acquireCurrentFootprint(self):
-        markconf = self.myconf4d['markerconfig'] #the marker config can be created considering all the markers, e.g. in center view for the first time and reading the detector. at 
+    def acquireCurrentFootprint(self, get_center=True):
+        if get_center is True:
+            markconf = self.myconf4d['circlemarkerconfig']
+        if get_center is False:
+            markconf = self.myconf4d['markerconfig']
+        #the marker config can be created considering all the markers, e.g. in center view for the first time and reading the detector. at 
         tn = mrk.acquireMarkersData(self._interf,threshold=0.6,markersconfig=markconf)
         return tn
 
