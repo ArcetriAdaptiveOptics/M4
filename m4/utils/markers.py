@@ -5,7 +5,7 @@ import opticalib as opt
 from opticalib.ground.osutils import newtn
 from m4.configuration import folders as foldname
 import configparser
-
+from matplotlib.pyplot import *
 config = configparser.ConfigParser()
 from m4.utils import image_registration_lib as imgreg
 from m4.utils.parabola_identification import ParabolaActivities
@@ -31,13 +31,13 @@ mlist1 = [
 
 
 def measureMarkerPos(tn=None, threshold=[0.3,1.4], save=False, interf=None):
-    if tn is None:
-        tn = acquireMarkersData(interf)
+    #if tn is None:
+        #tn = acquireMarkersData(interf)
     print(tn)
     img = loadMarkersData(tn)
     pos = findMarkers(img, surfthresh=threshold)
     imshow(img)
-    plot(pos[0,:, pos[1,:],'+')
+    plot(pos[0,:], pos[1,:],'+')
     c0 = findMarkersOrigin(pos)
     plot(c0[0],c0[1],'+')
     if save is True:

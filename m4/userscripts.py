@@ -76,6 +76,7 @@ from opticalib.dmutils.flattening import Flattening
 from opticalib import analyzer as imgaz
 from opticalib.ground import modal_decomposer as mdl
 from m4 import ott_measurements as measurements
+from m4.utils import markers as mrk
 
 configfilename = 'userconfiguration.yaml'
 
@@ -587,7 +588,7 @@ class MeasurementScripts:
         self._interf = interf
         self._dm     = dm
         self.meas    = measurements.Measurements(interf, ott)
-        self.alignment  = alignment.OttAligner(ott, interf)
+        #self.alignment  = alignment.OttAligner(ott, interf) is it requested?
         #self.collimator = opt_beam.Parabola(ott)
         #self.refMirror  = opt_beam.ReferenceMirror(ott)
         self.myconf4d = read_userconfig('CONFIGURATION4D')
@@ -649,15 +650,16 @@ class MeasurementScripts:
 
     def acquireCurrentFootprint(self):
         markconf = self.myconf4d['markerconfig'] #the marker config can be created considering all the markers, e.g. in center view for the first time and reading the detector. at 
-        tn = mrk.acquireMarkersData(interf,threshold=0.6,markersconfig=markconf, self._interf)
+        tn = mrk.acquireMarkersData(self._interf,threshold=0.6,markersconfig=markconf)
         return tn
 
-    def measureFootprintCenter(tn, threshold=[0.3,1.4], save = False):
-    '''
-    The function loads a detector image and find the markers location based on a detection threshold. The function is supposed to be iterative untile all the markers are found
+    def measureFootprintCenter(self,tn, threshold=[0.3,1.4], save = False):
+        '''
+        The function loads a detector image and find the markers location based on a detection threshold. The function is supposed to be iterative untile all the markers are found
 
-    '''
-    c0 = mrk.measureMarkerPos(tn, save, threshold=threshold)
+        '''
+        c0 = mrk.measureMarkerPos(tn, threshold=threshold, save=save)
+        return c0
 
 
 class M4Scripts:
