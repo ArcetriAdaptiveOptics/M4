@@ -30,24 +30,28 @@ mlist1 = [
 ]  # removed the act out of symmetry, or the fitEllipse will find an ellipse
 
 
-def measureMarkerPos(tn=None, interf=None):
+def measureMarkerPos(tn=None, threshold=[0.3,1.4], save=False, interf=None):
     if tn is None:
         tn = acquireMarkersData(interf)
     print(tn)
     img = loadMarkersData(tn)
-    pos = findMarkers(img)
+    pos = findMarkers(img, surfthresh=threshold)
+    imshow(img)
+    plot(pos[0,:, pos[1,:],'+')
     c0 = findMarkersOrigin(pos)
-    fname = os.path.join(markersPath, tn, markcentername)
-    fl = open(fname, "w")
-    fl.write("[PARABOLA]" + "\n")
-    data = "center  = [{:.2f},{:.2f}]".format(c0[0], c0[1])
-    print(data)
-    fl.write(data)
-    fl.close()
+    plot(c0[0],c0[1],'+')
+    if save is True:
+        fname = os.path.join(markersPath, tn, markcentername)
+        fl = open(fname, "w")
+        fl.write("[PARABOLA]" + "\n")
+        data = "center  = [{:.2f},{:.2f}]".format(c0[0], c0[1])
+        print(data)
+        fl.write(data)
+        fl.close()
     return c0
 
 
-def acquireMarkersData(interf, markersconfig = None):
+def acquireMarkersData(interf, threshold=0.6, markersconfig = None):
     """
     Parameters
     ----------
@@ -65,7 +69,7 @@ def acquireMarkersData(interf, markersconfig = None):
     q =  interf.acquire_map()  # this is requested since the detector image has no processing to add the mask
     q = interf.into_full_frame(q)
     ima = interf.acquire_detector()
-    ima = intensity_thresholding(ima, int_threshold=0.6)
+    ima = intensity_thresholding(ima, int_threshold=threshold)
     imamask = np.ones(ima.shape)
     imamask[ima < 0.6 * np.nanmean(ima)] = 0  # was 2x
     ima = np.ma.masked_array(ima, -1 * imamask + 1)

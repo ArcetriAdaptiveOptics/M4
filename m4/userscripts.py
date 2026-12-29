@@ -633,20 +633,31 @@ class MeasurementScripts:
 
     def acquire_ott_cavity(self, segment_or_center_view='segment'):
         '''
+        to be verified!!
+
         This function loads the PAR image calibrated with the CGH and remaps it according the current marker position, acquired on the flight
         '''
         if segment_or_center_view == 'center':
             regconf = 'Center_view'
         if segment_or_center_view == 'segment':
             regconf = 'Segment_view'
+        
         #to be decided:
         #acquire marker
         #run parabola_remap_lib.register_par(regconf)
         pass
 
     def acquireCurrentFootprint(self):
-        c0 = mrk.measureMarkerPos(None, self._interf)
-        return c0
+        markconf = self.myconf4d['markerconfig'] #the marker config can be created considering all the markers, e.g. in center view for the first time and reading the detector. at 
+        tn = mrk.acquireMarkersData(interf,threshold=0.6,markersconfig=markconf, self._interf)
+        return tn
+
+    def measureFootprintCenter(tn, threshold=[0.3,1.4], save = False):
+    '''
+    The function loads a detector image and find the markers location based on a detection threshold. The function is supposed to be iterative untile all the markers are found
+
+    '''
+    c0 = mrk.measureMarkerPos(tn, save, threshold=threshold)
 
 
 class M4Scripts:
