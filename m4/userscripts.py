@@ -40,8 +40,9 @@ from opticalib.core.config import load as lya
 pval = opticalib.core.config._parse_val
 #from m4.configuration import userconfig as myconf
 ## patch to work from MicWs
-wsname = os.uname()[1]
-if wsname == 'm4dp':
+import getpass
+_wsname = getpass.getuser()#_wsname = os.getlogin()
+if _wsname == 'optdev':
     import Microgate.utils.setupLog as setupLog
     setupLog.consoleProfile()
 
@@ -865,7 +866,7 @@ class MeasurementScripts:
         tn = mrk.acquireMarkersData(self._interf,threshold=0.6,markersconfig=markconf)
         return tn
 
-    def measureFootprintCenter(self,tn, threshold=[0.3,1.4], save = False):
+    def findParabolaCenter(self,tn, threshold=[0.3,1.4], save = False):
         """
         The function estimates the center of a circular arrangement of markers to find the PAR center.  The function loads a detector image and find the markers location based on a detection threshold. The function is supposed to be iterative untile all the markers are found, and the command SAVE shall be run at last iteration
         Parameters
@@ -880,9 +881,26 @@ class MeasurementScripts:
         ----------
 
         """
-        c0 = mrk.measureMarkerPos(tn, threshold=threshold, save=save)
+        c0 = mrk.getMarkerPosition(tn, threshold=threshold, center = True, save=save)
         return c0
 
+    def findParabolaMarkers(self, tn, threshold=threshold):
+        """
+        This function returns the position of markers from a maesurement
+        Parameters
+        ----------
+        tn: string
+            the tracknum with data
+        threshold: tuple
+            a 2 elements tuple indicating the fraction (min and max) of expected markers area to identify the markers.
+        Returns
+        ----------
+        pos: array
+                the position of markers in the full frame    
+
+        """
+        pos = mrk.getMarkerPosition(tn, threshold=threshold, center = False, save=False)
+        return pos
 
 class M4Scripts:
     """

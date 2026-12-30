@@ -24,7 +24,7 @@ mlist0 = [2, 3, 4]
 mlist1 = [0, 1,5, 6, 8]  # removed the act out of symmetry, or the fitEllipse will find an ellipse. these are markers on a circle to identify the center
 ## ++++ this list shall be removed. Use instead two different 4D configuration files
 
-def measureMarkerPos(tn, threshold=[0.3,1.4], save=False):
+def getMarkerPosition(tn, threshold=[0.3,1.4], center = False, save=False):
     """
     The function processes a folder to extract the marker positions
     Parameters
@@ -33,6 +33,8 @@ def measureMarkerPos(tn, threshold=[0.3,1.4], save=False):
         the Tracking number where the data are saved.
     threshold: tuple
         a 2 elements tuple indicating the fraction (min and max) of expected markers area to identify the markers.
+    center : bool
+        a flag to indicate to extract the center or return the coordinates
     save: bool
         a flag to indicate wheter to save the results or not.
     Returns
@@ -47,17 +49,20 @@ def measureMarkerPos(tn, threshold=[0.3,1.4], save=False):
     pos = findMarkers(img, surfthresh=threshold)
     imshow(img)
     plot(pos[0,:], pos[1,:],'+')
-    c0 = findMarkersOrigin(pos)
-    plot(c0[0],c0[1],'+')
-    if save is True:
-        fname = os.path.join(markersPath, tn, markcentername)
-        fl = open(fname, "w")
-        fl.write("[PARABOLA]" + "\n")
-        data = "center  = [{:.2f},{:.2f}]".format(c0[0], c0[1])
-        print(data)
-        fl.write(data)
-        fl.close()
-    return c0
+    if center is False:
+        return pos
+    else:
+        c0 = findMarkersOrigin(pos)
+        plot(c0[0],c0[1],'+')
+        if save is True:
+            fname = os.path.join(markersPath, tn, markcentername)
+            fl = open(fname, "w")
+            fl.write("[PARABOLA]" + "\n")
+            data = "center  = [{:.2f},{:.2f}]".format(c0[0], c0[1])
+            print(data)
+            fl.write(data)
+            fl.close()
+        return c0
 
 
 def acquireMarkersData(interf, threshold=0.6, markersconfig = None):
