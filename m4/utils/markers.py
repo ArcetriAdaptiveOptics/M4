@@ -22,9 +22,24 @@ markersPath = os.path.join(opt.folders.OPT_DATA_ROOT_FOLDER,markerfolder)  # fol
 markersDiam = 7
 mlist0 = [2, 3, 4]
 mlist1 = [0, 1,5, 6, 8]  # removed the act out of symmetry, or the fitEllipse will find an ellipse. these are markers on a circle to identify the center
+## ++++ this list shall be removed. Use instead two different 4D configuration files
 
-
-def measureMarkerPos(tn=None, threshold=[0.3,1.4], save=False, interf=None):
+def measureMarkerPos(tn, threshold=[0.3,1.4], save=False):
+    """
+    The function processes a folder to extract the marker positions
+    Parameters
+    ----------
+    tn     :   str
+        the Tracking number where the data are saved.
+    threshold: tuple
+        a 2 elements tuple indicating the fraction (min and max) of expected markers area to identify the markers.
+    save: bool
+        a flag to indicate wheter to save the results or not.
+    Returns
+    -------
+    c0    : array
+        the center of the marker locations
+    """
     #if tn is None:
         #tn = acquireMarkersData(interf)
     print(tn)
@@ -47,10 +62,16 @@ def measureMarkerPos(tn=None, threshold=[0.3,1.4], save=False, interf=None):
 
 def acquireMarkersData(interf, threshold=0.6, markersconfig = None):
     """
+    The function collects the data necessary to find he marker spots in the OTT.
     Parameters
     ----------
     interf: interferometer object
-        measurement file path
+        the interferometer to be used
+    threshold: float
+        the intensity threshold for masking the interferometer detector frame and identify the marker spots
+    markersconfig:  string(path)
+        the 4D configuration file to be loaded
+
     Returns
     ----------
     tn: string
@@ -78,6 +99,7 @@ def acquireMarkersData(interf, threshold=0.6, markersconfig = None):
 
 def loadMarkersData(tn):
     """
+    The function opens a markers data folder and return the detector image
     Parameters
     ----------
     tn: string
@@ -99,6 +121,9 @@ def findMarkers(img, surfthresh=[0.3,1.5]):
     ----------
     img: masked array
         masked detector image
+    surfthresh: tuple
+        a 2 elements tuple indicating the fraction (min and max) of expected markers area to identify the markers.
+
     Returns
     ----------
     mpos: array (2xn)
@@ -119,8 +144,20 @@ def findMarkers(img, surfthresh=[0.3,1.5]):
 
 
 def intensity_thresholding(ima, int_threshold=0.6):
-    '''
-    '''
+    """
+    The function masks a detector image according to a given intensity threshold vs mean value to identify the marker spots.
+    Parameters
+    ----------
+    tn     :   str
+        the Tracking number where the data are saved.
+    int_threshold: float
+        the threshold (vs mean value of the frame) to be used to zero the pixel in the frame
+    Returns
+    -------
+    ima: masked array
+        the new frame with zeroed pixels
+    """
+    
     imamask = np.ones(ima.shape)
     imamask[ima < 0.6 * np.nanmean(ima)] = 0  # was 2x
     ima = np.ma.masked_array(ima, -1 * imamask + 1)
@@ -176,28 +213,6 @@ def findMarkersOrigin(pos):
     c0 = np.real(c0)
     return c0
 
-
-
-'''
-def maskDetectorImage(img):
-    """
-    This function masks the detector image where the intensity is below a given threshold
-    Parameters
-    ----------
-    img: masked array
-        detector image
-    Returns
-    ----------
-    imgout: masked array
-        detector image masked where intensity is below threshold
-    """
-    mask = -1*img.mask+1
-    imamask = np.ones(q.shape)
-    imamask[ima <2*ima.mean()]=0
-    ima = np.ma.masked_array(ima, -1*imamask+1)
-    imgout = np.ma.masked_array(img, newmask)
-    return imgout
-'''
 
 # how to find the M4 segment position in frame:
 # Sc: segment center, coordinate of the central actuator in segment (defined)

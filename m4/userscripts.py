@@ -768,9 +768,11 @@ class MeasurementScripts:
 
     def analyzeNoise(tn):
         """
-        The function computes the temporal strucure functions
+        The function evaluates the measurement noise from a burst of samples; the noise for absolute measurement is estimated by computing the temporal strucure function of the time series; the noise for differential samplings is evaluated by running the push-pull algorithm and plotting the residual WF RMS for a given template of n frames
         Parameters
         ----------
+        tn : string
+            the tracknum
 
         Returns
         ----------
@@ -784,30 +786,40 @@ class MeasurementScripts:
 
     def acquireTimeSeries(self, nframes, delay=2):
         """
+        The function collects a series of frame at a constant (slow) rate
     
         Parameters
         ----------
+        nframes: int
+            the number of frames to be collected
+        delay: float
+            the time delay [s] between two frames: please note that the acquisition time is not considered here and it can be as long as 2, 3 s including processing and saving time. This means that delay=0 corresponds to 2, 3 s actual delay
 
         Returns
         ----------
-
+        tn: string
+            the tracknum where frames are saved
         """
-
-        '''
-        '''
         tn = self.meas.opticalMonitoring(nframes, delay)
         saveOTTStatus(opticalib.folders.OPD_SERIES_ROOT_FOLDER,tn, self._ott)
         return tn
 
     def analyzeTimeSeries(self, tn, zern2remove=[1, 2, 3],fitmode = 'global'):
         """
-    
+        The function computes the average of all the frames in a folder and returns the image after removing the alignment (or any) Zernikes 
         Parameters
         ----------
+        tn: string
+            the tracknum to be analyzed
+        zern2remove: list
+            the indexes (piston=1) of the Zernike modes to be removed
+        fitmode: string
+            the method to compute Zernike modes. default is "global" and actually no different method is implemented. 
 
         Returns
         ----------
-
+        img: masked array
+            the resulting frame
         """
 
         img = imgaz.average_frames(tn)
@@ -833,15 +845,18 @@ class MeasurementScripts:
 
     def acquireCurrentFootprint(self, get_center=True):
         """
-    
+        The function acquires the dataset to identify the markers in the current OTT configuration.
         Parameters
         ----------
+        get_center: bool
+            a flag to indicate the 4D configuration file to be loaded: with True a configuration file is loaded for masking only the markers on a circle; with False a configuration file is loaded with all the markers masks
 
         Returns
         ----------
+        tn: string
+            the tracknum with the data
 
         """
-
         if get_center is True:
             markconf = self.myconf4d['circlemarkerconfig']
         if get_center is False:
@@ -852,19 +867,19 @@ class MeasurementScripts:
 
     def measureFootprintCenter(self,tn, threshold=[0.3,1.4], save = False):
         """
-    
+        The function estimates the center of a circular arrangement of markers to find the PAR center.  The function loads a detector image and find the markers location based on a detection threshold. The function is supposed to be iterative untile all the markers are found, and the command SAVE shall be run at last iteration
         Parameters
         ----------
-
+        th: string
+            the tracknum to be analyzed
+        threshold: tuple
+            a 2 elements tuple indicating the fraction (min and max) of expected markers area to identify the markers.
+        save: bool
+            a flag to indicate wheter to save data or not
         Returns
         ----------
 
         """
-
-        '''
-        The function loads a detector image and find the markers location based on a detection threshold. The function is supposed to be iterative untile all the markers are found
-
-        '''
         c0 = mrk.measureMarkerPos(tn, threshold=threshold, save=save)
         return c0
 
@@ -912,13 +927,14 @@ class M4Scripts:
 
     def initReconstructor(tn):
         """
-    
+        Function to load and initialize a reconstructor data structure 
         Parameters
         ----------
+        tn: string
+            the data tracknum
 
         Returns
         ----------
-
         """
 
         self.flattening = opticalib.dmutils.flattening.Flattening(tn)
@@ -926,15 +942,18 @@ class M4Scripts:
 
     def readBrickTemperature(self, filepath = None):
         """
-    
+        A function to read the brick temepratures from the DM electronics and save it    
         Parameters
         ----------
+        filepath: string
+            the full path to save data
 
         Returns
         ----------
+        tt: array
+            the array of temperatures
 
         """
-
         tt = []
         for idx, subSys in enumerate(self.dm._aoClient.aoSystem.aoSubSystem):
             tmp = subSys.getStatus()
@@ -967,7 +986,7 @@ class M4Scripts:
     
     def relax(self):
         """
-    
+        The function is a shortcut for restoring the initial bias command on the DM    
         Parameters
         ----------
 
@@ -1002,13 +1021,28 @@ class M4Scripts:
 
     def acquireModalIFF(self, modes, segment, npushpull, n_repetitions=1,amp = None, shuffle = False, view = True):
         """
-    
+        The function is a shortcut, with all relevant parameters set, to collect mirror modes influence functions.
         Parameters
         ----------
+        modes: list
+            the list of mode indexes to be samples
+        segment: int
+            the id (first = 0) of the segment to be measured
+        npushpull: int
+            the number of frames in the differential=push-pull algorithm. npushpull=3 --> the measurement template is [+1,-1,+1]
+        nrepetitions: int
+            the number of push-pull cycles to be repeated, sequentially
+        amp: array
+            the modal amplitude for the measurement. in the default case None, the amplitude vector contained in a tracknum (in the userconfiguration file) is used
+        shuffle: bool
+            A flag to indicate if the modes arrangement in the sequence shall be scambled.
+        view: bool
+            if True, the interferometer is not activated and the measurement is simulated, while the modes are actually applied on the DM. useful for checking the fringes density.
 
         Returns
         ----------
-
+        tn: string
+            the data tracknum
         """
 
         modalbase = 'mirror'
@@ -1020,12 +1054,30 @@ class M4Scripts:
 
     def acquireZonalIFF(self, modes, segment, npushpull, n_repetitions=1,amp = None, shuffle = False, view = True):
         """
+        The function is a shortcut, with all relevant parameters set, to collect single actuators influence functions.
     
         Parameters
         ----------
+        modes: list
+            the list of actuator indexes to be sampled
+        segment: int
+            the id (first = 0) of the segment to be measured
+        npushpull: int
+            the number of frames in the differential=push-pull algorithm. npushpull=3 --> the measurement template is [+1,-1,+1]
+        nrepetitions: int
+            the number of push-pull cycles to be repeated, sequentially
+        amp: array
+            the modal amplitude for the measurement. in the default case None, the amplitude vector contained in a tracknum (in the userconfiguration file) is used
+        shuffle: bool
+            A flag to indicate if the modes arrangement in the sequence shall be scambled.
+        view: bool
+            if True, the interferometer is not activated and the measurement is simulated, while the modes are actually applied on the DM. useful for checking the fringes density.
+
 
         Returns
         ----------
+        tn: string
+            the tracknum with the data
 
         """
 
@@ -1040,13 +1092,13 @@ class M4Scripts:
 
     def iffProcess(tn):
         """
-    
+        A shortcut for simple processing of IFF data
         Parameters
         ----------
-
+        tn: string
+            the tracknum with the data
         Returns
         ----------
-
         """
 
         self.ifp.process(tn, save = True, rebin=myconfiffproc["rebinfactor"])

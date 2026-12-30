@@ -19,10 +19,10 @@ import m4.utils.parabola_footprint_registration as pr
 from m4.utils.parabola_identification import ParabolaActivities
 from m4 import userscripts as usr  #temporary, we need intoFullFrame
 from m4.utils import markers as mrk
-zern = md.ZernikeFitter() # this is a guess, MM260121
+zern  = md.ZernikeFitter() 
 
-pa = ParabolaActivities()
-pfr = pr.ParabolaFootprintRegistration()
+pa    = ParabolaActivities()
+pfr   = pr.ParabolaFootprintRegistration()
 OPDSERIES = foldname.OPD_SERIES_ROOT_FOLDER
 
 zern2remove_after = [1,2,3,4]
@@ -34,9 +34,24 @@ marksizeott = 28
 
 
 def register_parabola2ott(tnconf, show=False, forder=10, dosave = False):
-    '''
-    this is the function to be used
-    '''
+    """
+    !!this is the function to be used!
+    This function remaps the surface map of the PAR, measured in 2023 with a dedicated CGH test, into the current geometry and orientation in the OTT. The transformation is based on markers and the functions computes first the transformation coefficents by comparing the markers position in both arrangements (CGH vs OTT) and the applies the transformation on the CGH image of the PAR
+    Parameters
+    ----------
+    tnconf: string
+        the tracknum of the configuration file to be used
+    show: bool
+        show or do not show the results and intermediate plots
+    forder: int
+        the number of coefficients in the transformation (6 or 10), depending on how many actuators are used
+    dosave: bool
+        save or not the result
+    Returns
+    -------
+
+
+    """
     cgh_image, ott_image, cghf, ottf,filtinfo = init_data(tnconf)
     if show is not False:
         view_markers(cghf, ottf)
