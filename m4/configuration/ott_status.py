@@ -44,16 +44,17 @@ def read_positions(tn: str) -> dict[str, float]:
             if key in ["PAR", "RM", "M4", "DP"]
             else float(pp[key])
         )
-        for key in ["PAR", "RM", "M4", "DP", "PAR_SLIDER", "RM_SLIDER", "ROT_ANGLE"]
+        for key in ["PAR", "RM", "M4", "DP", "PAR_SLIDER", "RM_SLIDER", "ROT_ANGLE", "OPT_AXIS"]
     }
     positions = {
-        "parabola": positions["PAR"],
-        "referenceMirror": positions["RM"],
-        "m4Exapode": positions["M4"],
-        "dp": positions["DP"],
-        "parabolaSlider": positions["PAR_SLIDER"],
-        "referenceMirrorSlider": positions["RM_SLIDER"],
-        "angleRotator": positions["ROT_ANGLE"],
+        "PAR": positions["PAR"],
+        "RM": positions["RM"],
+        "M4": positions["M4"],
+        "DP": positions["DP"],
+        "PAR_SLIDER": positions["PAR_SLIDER"],
+        "RM_SLIDER": positions["RM_SLIDER"],
+        "ROT_ANGLE": positions["ROT_ANGLE"],
+        "OPT_AXIS": positions["OPT_AXIS"]
     }
     return positions
 
@@ -165,8 +166,8 @@ def go_to_geometry(tn, ott):
     import time
 
     positions = read_positions(tn)
-    ps = positions["parabolaSlider"]
-    rs = positions["referenceMirrorSlider"]
+    ps = positions["PAR_SLIDER"]
+    rs = positions["RM_SLIDER"]
     ott.parabolaSlider.setPosition(ps)
     print(f"Moving the Parabola Slider to {ps}")
     time.sleep(2.5)  # ?
@@ -194,10 +195,10 @@ def go_to_alignment(tn, ott):
         A message indicating the alignment positions have been set.
     """
     positions = read_positions(tn)
-    par = positions["parabola"]
-    rm = positions["referenceMirror"]
-    m4 = positions["m4Exapode"]
-    dp = positions["dp"]
+    par = positions["PAR"]
+    rm = positions["RM"]
+    m4 = positions["M4"]
+    dp = positions["DP"]
     ott.parabola.setPosition(par)
     print(f"Moving the Parabola to {par}")
     ott.referenceMirror.setPosition(rm)

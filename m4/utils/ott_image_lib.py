@@ -1,4 +1,5 @@
 from m4.configuration.ott_parameters import  OttParameters
+from m4.configuration import ott_status as ots
 from scipy import ndimage
 
 
@@ -13,16 +14,34 @@ class OttFraming:
         self.ottfullframe_npix = 2048  #this is the default fullframe size.
         self.ott_out_margin = 1.3
         self.m4imapix =int(OttParameters.m4od / self.ott_pixscale*self._ottOutMargin)
-        self.beamPos   = opt_beam.Parabola(ott)
-        self.beamAngle = opt_beam.AngleRotator(ott)
+        self.beampos   = opt_beam.Parabola(self.ott) if self.ott is not None else None
+        self.beamangle = opt_beam.AngleRotator(self.ott) if self.ott is not None else None
 
 
     def acquire_fullm4(self):
         img = interf.acquire_full_frame()
         fullimg = ott2m4(img)
+        return fullimg
 
 
-    def ott2m4(self, img)
+    def ott2m4(self, img):
+        pass
+
+    def unpack_pos(self, beam_pos=None, tracknum_ottstatus=None):
+
+        if (beam_pos is not None and tracknum_ottstatus is not None):
+            print('Warning! please provide a single input parameter!')
+        if (beam_pos is None and tracknum_ottstatus is None):
+            beam_pos = [self.beampos.trussGetPosition(),self.beamangle.AngleRotator.getPosition()] if self.ott is not None else None
+   
+        if beam_pos is not None:
+            beampos = beam_pos[0]
+            beamangle = beam_pos[1]
+        if tracknum_ottstatus is not None:
+            ottstat = ots.read_positions(tracknum_ottstatus)
+            beampos = ottstat["OPT_AXIS"]
+            beamAngle= ottstat["ROT_ANGLE"]  # !! double check! shall be implemented with opt_beam
+        return [beampos, beamangle]
 
     def m4_2ott(self,  img, beam_pos=None, tracknum_ottstatus=None):
         """
@@ -35,7 +54,7 @@ class OttFraming:
 
         """
         m4img2use = img.copy()
-
+        beampos, beamangle = self.unpack_pos(self, beam_pos=None, tracknum_ottstatus=None)
         beampos = beampos/ self.ott_pixscale  #beampos = self.beamPos.getPosition()/self.ott_pixscale
         #beamangle=self.beamAngle.getPosition()
         npix = self.ottfullframe_npix
