@@ -4,7 +4,9 @@
 
 
 import opticalib as opt
+from m4.utils import ott_image_lib
 
+imgmap = ott_image_lib.OttFraming()
 
 def fitZernikeM4():
 
