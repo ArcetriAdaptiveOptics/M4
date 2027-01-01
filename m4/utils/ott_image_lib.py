@@ -42,7 +42,9 @@ class OttFraming:
         y0 = y0.astype(int)
         y1 = y1.astype(int)
         fullimg = np.ma.zeros([nfullpix, nfullpix])
-        fullimg[x0:x1,y0:y1] = img  ## add a +1??    
+        #fullimg[x0:x1,y0:y1] = img  ## add a +1??    
+        fullimg[y0:y1,x0:x1] = img  ## add a +1??    
+
         fullimg = self._rotate(fullimg, -beamangle)
         return fullimg
 
@@ -61,13 +63,13 @@ class OttFraming:
         beampos, beamangle = self.unpack_pos(beam_pos, tracknum_ottstatus)
         beampos = beampos/ self.ott_pixscale  #beampos = self.beamPos.getPosition()/self.ott_pixscale
         #beamangle=self.beamAngle.getPosition()
-        npix = self.ottfullframe_npix
+        npix = [self.ottfullframe_npix, self.ottfullframe_npix]
         ss = [self.m4imapix,self.m4imapix]
         simg = self._rotate(m4img2use, beamangle)
         y0 = np.fix(ss[0] / 2 - npix[0] / 2)
         y1 = np.fix(ss[0] / 2 + npix[0] / 2 - 1)
-        x0 = np.fix(ss[1] / 2 + beampos - npix[1] / 2)
-        x1 = np.fix(ss[1] / 2 + beampos + npix[1] / 2 - 1)
+        x0 = np.fix(ss[1] / 2 - beampos - npix[1] / 2)
+        x1 = np.fix(ss[1] / 2 - beampos + npix[1] / 2 - 1)
         x0 = x0.astype(int)
         x1 = x1.astype(int)
         y0 = y0.astype(int)
