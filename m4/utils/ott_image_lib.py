@@ -1,3 +1,4 @@
+import numpy as np
 from m4.configuration.ott_parameters import  OttParameters
 from m4.configuration import ott_status as ots
 from scipy import ndimage
@@ -13,7 +14,7 @@ class OttFraming:
         self.ott_pixscale = 0.00076
         self.ottfullframe_npix = 2048  #this is the default fullframe size.
         self.ott_out_margin = 1.3
-        self.m4imapix =int(OttParameters.m4od / self.ott_pixscale*self._ottOutMargin)
+        self.m4imapix =int(OttParameters.m4od / self.ott_pixscale*self.ott_out_margin)
         self.beampos   = opt_beam.Parabola(self.ott) if self.ott is not None else None
         self.beamangle = opt_beam.AngleRotator(self.ott) if self.ott is not None else None
 
@@ -24,26 +25,29 @@ class OttFraming:
         return fullimg
 
 
-    def ott2m4(self, img):
-        pass
+    def ott2m4(self, img, beam_pos=None, tracknum_ottstatus=None):
+        """
+        """
+        print('Warning! img shall be full-frame [2048,2048]')
+        beampos, beamangle = self.unpack_pos( beam_pos, tracknum_ottstatus)
+        beampos = np.fix(beampos/ self.ott_pixscale)
+        npix = self.ottfullframe_npix
+        nfullpix = self.m4imapix
+        x0 = np.fix(nfullpix/2)-np.fix(npix/2)
+        x1 = np.fix(nfullpix/2)+np.fix(npix/2)
+        y0 = np.fix(nfullpix/2)-beampos -np.fix(npix/2)  ## !! doublecheck the sign of beampos
+        y1 = np.fix(nfullpix/2)-beampos +np.fix(npix/2)  ## !! doublecheck the sign of beampos
+        x0 = x0.astype(int)
+        x1 = x1.astype(int)
+        y0 = y0.astype(int)
+        y1 = y1.astype(int)
+        fullimg = np.ma.zeros([nfullpix, nfullpix])
+        fullimg[x0:x1,y0:y1] = img  ## add a +1??    
+        fullimg = self._rotate(fullimg, -beamangle)
+        return fullimg
 
-    def unpack_pos(self, beam_pos=None, tracknum_ottstatus=None):
 
-        if (beam_pos is not None and tracknum_ottstatus is not None):
-            print('Warning! please provide a single input parameter!')
-        if (beam_pos is None and tracknum_ottstatus is None):
-            beam_pos = [self.beampos.trussGetPosition(),self.beamangle.AngleRotator.getPosition()] if self.ott is not None else None
-   
-        if beam_pos is not None:
-            beampos = beam_pos[0]
-            beamangle = beam_pos[1]
-        if tracknum_ottstatus is not None:
-            ottstat = ots.read_positions(tracknum_ottstatus)
-            beampos = ottstat["OPT_AXIS"]
-            beamAngle= ottstat["ROT_ANGLE"]  # !! double check! shall be implemented with opt_beam
-        return [beampos, beamangle]
-
-    def m4_2ott(self,  img, beam_pos=None, tracknum_ottstatus=None):
+    def m4_2ott(self,  fullimg, beam_pos=None, tracknum_ottstatus=None):
         """
         Reframe a "full" M4 image into an OTT frame, setting the geometry according to the given OTT configuration in terms of PAR position and angle
         
@@ -53,13 +57,13 @@ class OttFraming:
             - automatically if the class has been initialized with the OTT
 
         """
-        m4img2use = img.copy()
-        beampos, beamangle = self.unpack_pos(self, beam_pos=None, tracknum_ottstatus=None)
+        m4img2use = fullimg.copy()
+        beampos, beamangle = self.unpack_pos(beam_pos, tracknum_ottstatus)
         beampos = beampos/ self.ott_pixscale  #beampos = self.beamPos.getPosition()/self.ott_pixscale
         #beamangle=self.beamAngle.getPosition()
         npix = self.ottfullframe_npix
-        ss = self.m4imapix
-        simg = _rotate(m4img2use, beamangle)
+        ss = [self.m4imapix,self.m4imapix]
+        simg = self._rotate(m4img2use, beamangle)
         y0 = np.fix(ss[0] / 2 - npix[0] / 2)
         y1 = np.fix(ss[0] / 2 + npix[0] / 2 - 1)
         x0 = np.fix(ss[1] / 2 + beampos - npix[1] / 2)
@@ -83,4 +87,20 @@ class OttFraming:
             int((s1[1] - s0[1]) / 2) : s0[1] + int((s1[1] - s0[1]) / 2),
         ]
         return img1
+
+    def unpack_pos(self, beam_pos=None, tracknum_ottstatus=None):
+
+        if (beam_pos is not None and tracknum_ottstatus is not None):
+            print('Warning! please provide a single input parameter!')
+        if (beam_pos is None and tracknum_ottstatus is None):
+            beam_pos = [self.beampos.trussGetPosition(),self.beamangle.AngleRotator.getPosition()] if self.ott is not None else None
+
+        if beam_pos is not None:
+            beampos = beam_pos[0]
+            beamangle = beam_pos[1]
+        if tracknum_ottstatus is not None:
+            ottstat = ots.read_positions(tracknum_ottstatus)
+            beampos = ottstat["OPT_AXIS"]
+            beamAngle= ottstat["ROT_ANGLE"]  # !! double check! shall be implemented with opt_beam
+        return [beampos, beamangle]
 
